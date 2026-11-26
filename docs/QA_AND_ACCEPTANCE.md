@@ -13,7 +13,8 @@ npm.cmd test
 - [x] API 5 testes automatizados: auth + revogação + CSRF, RAW/CLEAN, conflitos, isolamento tenant, paginação/deltas, tombstones, proibição de path local.
 - [x] UI Vite/TypeScript compila; 12 temas importados da v0.45 + teste de IDs.
 - [x] Browser E2E Edge local com dados sintéticos: login → importar RAW → Biblioteca → CLEAN → Caderno → Definições/Nord → viewport 1440/390 → logout e novo login, 9 verificações aprovadas. Capturas em `apps/web/qa/results/` ignoradas pelo Git.
-- [ ] Versão PostgreSQL 17 real com migração de schema.
+- [x] Alembic inicial versionado, aplicado em SQLite sintético isolado e verificado sem drift (`upgrade head` e `check`).
+- [ ] Aplicar a migração PostgreSQL 17 real em ambiente autorizado, com backup, rollback e integração; Docker local estava indisponível.
 - [ ] Bridge Desktop SQLite outbox↔Web API, offline e conflitos S01–S03.
 - [ ] Identidade e licença Premium; não usar credenciais reais no QA.
 - [ ] Escalabilidade S07 com centenas de sessões e auditoria.

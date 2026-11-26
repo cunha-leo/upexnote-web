@@ -46,7 +46,7 @@ Referências consultadas diretamente:
 
 ## Segurança — gates antes de produção
 
-1. Produção exige PostgreSQL, `SESSION_SECRET` forte, TLS, cookie `Secure`, migrations versionadas, configuração com proxy HTTPS; não publicar login de desenvolvimento.
+1. Produção exige PostgreSQL, `SESSION_SECRET` forte, TLS, cookie `Secure`, migrations aplicadas com backup/rollback, configuração com proxy HTTPS; não publicar login de desenvolvimento.
 2. Integração com identidade Premium, licenciamento e migração/autorização de contas existentes; cadastro em desenvolvimento **não** equivale a licença comercial.
 3. A política de proibição de `attributes` com path/chave é uma defesa parcial; precisa de allowlist por tipo de entidade e inspeção de payload antes de produção.
 4. Validação de relações `source_id/parent_id` por tipo (clean→raw, preview→raw/clean, notes→collection), exclusões descendentes, referências e limites de profundidade.
@@ -65,6 +65,6 @@ Referências consultadas diretamente:
 
 ## Checkpoint de continuidade
 
-Para avançar: 1) inspeção visual em Edge/Chrome (resoluções 1440 e 390, 12 temas); 2) testes API E2E login, RAW/CLEAN, Caderno, logout, reconexão; 3) Postgres17 real em Docker local ou staging autorizado; 4) migrações/versionamento; 5) bridge Desktop outbox/checkpoint e conflitos; 6) paridade dos componentes avançados do Caderno e Structured Preview; 7) gates segurança/identidade Premium; 8) teste S01–S07 e performance.
+Para avançar: 1) inspeção visual em Edge/Chrome (resoluções 1440 e 390, 12 temas); 2) testes API E2E login, RAW/CLEAN, Caderno, logout, reconexão; 3) Postgres17 real em Docker local ou staging autorizado; 4) validar a migração Alembic inicial `0f0c6b96dbd0` em PostgreSQL real; 5) bridge Desktop outbox/checkpoint e conflitos; 6) paridade dos componentes avançados do Caderno e Structured Preview; 7) gates segurança/identidade Premium; 8) teste S01–S07 e performance.
 
 **Sem alteração** da main Desktop, da branch Recorder, da VPS ou do Recovery R04 original.

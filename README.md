@@ -28,6 +28,17 @@ npm run dev
 ```
 Em testes a API usa SQLite isolado; a arquitetura de execução SaaS usa PostgreSQL. O Vite serve Web em localhost:5173 com proxy `/api -> localhost:8001`.
 
+## Migrações versionadas do banco
+
+O schema inicial tem revisão Alembic `0f0c6b96dbd0` e foi testado em SQLite sintético. Antes de iniciar um ambiente PostgreSQL autorizado, configure `DATABASE_URL` localmente e execute em `services/api`:
+
+```powershell
+.\.venv\Scripts\python.exe -m alembic upgrade head
+.\.venv\Scripts\python.exe -m alembic check
+```
+
+Não apontar comandos de migração à VPS de produção sem backup, controle de acesso e autorização específica.
+
 ## Segurança e limites
 Nenhum áudio/vídeo é sincronizado ou armazenado. RAW, CLEAN, prévia estruturada e nota são **entidades distintas**; RAW imutável. Nenhuma chamada de STT externa ou geração paga é feita sem consentimento. UI sem dados fictícios. Migração de contas, licença Premium, email verificado e bridge real Desktop↔Web permanecem gates para deploy, não funcionalidades fingidas.
 

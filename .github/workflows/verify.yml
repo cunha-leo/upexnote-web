@@ -19,6 +19,14 @@ jobs:
       - name: Run isolated API integration tests
         working-directory: services/api
         run: python -m pytest -q
+      - name: Apply and inspect schema migration (synthetic SQLite)
+        working-directory: services/api
+        env:
+          APP_ENV: development
+          DATABASE_URL: sqlite+pysqlite:///./ci_migration.sqlite3
+        run: |
+          python -m alembic upgrade head
+          python -m alembic check
   web:
     runs-on: ubuntu-latest
     steps:
