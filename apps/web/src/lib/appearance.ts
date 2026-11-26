@@ -1,0 +1,36 @@
+import { useEffect, useState } from "react";
+
+/** Paridade de IDs e cores com Desktop Personal v0.45.0 (App.css). */
+export const THEMES = [
+  ["light","Upex Claro"],["github-light","GitHub Light"],["dark","Upex Escuro"],
+  ["github-dark","GitHub Dark"],["one-dark","One Dark"],["tokyo-night","Tokyo Night"],
+  ["catppuccin","Catppuccin Mocha"],["rose-pine","Rosé Pine"],
+  ["monokai-pro","Monokai Pro"],["nord","Nord"],["grafite","Grafite"],["oled","Preto OLED"]
+] as const;
+export type Theme = (typeof THEMES)[number][0];
+export type Density = "compact" | "comfortable";
+const themeIds = new Set<string>(THEMES.map(([id]) => id));
+
+export function useAppearance() {
+  const [theme, setTheme] = useState<Theme>(() => {
+    const saved = localStorage.getItem("upexnote-web:theme");
+    return saved && themeIds.has(saved) ? saved as Theme
+      : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  });
+  const [density, setDensity] = useState<Density>(
+    () => localStorage.getItem("upexnote-web:density") === "comfortable" ? "comfortable" : "compact"
+  );
+  const [scale, setScale] = useState(() => {
+    const n = Number(localStorage.getItem("upexnote-web:scale"));
+    return n >= 0.9 && n <= 1.15 ? n : 1;
+  });
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.dataset.density = density;
+    document.documentElement.style.setProperty("--font-scale", String(scale));
+    localStorage.setItem("upexnote-web:theme", theme);
+    localStorage.setItem("upexnote-web:density", density);
+    localStorage.setItem("upexnote-web:scale", String(scale));
+  }, [theme,density,scale]);
+  return { theme,setTheme,density,setDensity,scale,setScale };
+}

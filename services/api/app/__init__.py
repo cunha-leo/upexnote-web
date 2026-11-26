@@ -1,0 +1,1 @@
+"""UpexNote Premium Web API — isolated, authenticated knowledge workspace."""

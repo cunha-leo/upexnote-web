@@ -1,2 +1,34 @@
-# upexnote-web
-UpexNote Premium Web app - React TypeScript, authenticated API, PostgreSQL, knowledge sync
+# UpexNote Web — Premium
+
+Aplicação **SaaS Web real** do UpexNote, separada do Desktop Personal/Internal e da landing comercial UpexFlow.
+
+> Desenvolvimento inicial na branch `feat/saas-foundation`. **Não há deploy em produção ou homologação comercial.** A baseline Desktop `v0.45.0` permanece intocada.
+
+## Componentes
+- `apps/web` — React 19 + TypeScript + Vite, com **tokens, temas e classes CSS copiados diretamente** de `cunha-leo/upexnote` `main` (commit `f6f0d807`), sem usar Tauri.
+- `services/api` — FastAPI, SQLAlchemy, PostgreSQL 17, autenticação por cookie de sessão revogável + CSRF e isolamento de workspace.
+- `ops` — infraestrutura local de desenvolvimento, sem publicação na VPS.
+- `docs` — contrato de entidades, sincronização e QA.
+
+## Desenvolvimento local
+API:
+```powershell
+cd services/api
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+Copy-Item .env.example .env
+# Configure DATABASE_URL e SESSION_SECRET locais (nunca commitar)
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --env-file .env --port 8001
+```
+Web:
+```powershell
+cd apps/web
+npm ci
+npm run dev
+```
+Em testes a API usa SQLite isolado; a arquitetura de execução SaaS usa PostgreSQL. O Vite serve Web em localhost:5173 com proxy `/api -> localhost:8001`.
+
+## Segurança e limites
+Nenhum áudio/vídeo é sincronizado ou armazenado. RAW, CLEAN, prévia estruturada e nota são **entidades distintas**; RAW imutável. Nenhuma chamada de STT externa ou geração paga é feita sem consentimento. UI sem dados fictícios. Migração de contas, licença Premium, email verificado e bridge real Desktop↔Web permanecem gates para deploy, não funcionalidades fingidas.
+
+**Fontes:** `R04/SAAS-SINCRONIZACAO-E-PERFORMANCE.md`, `R04/CRITERIOS-DE-ACEITE.md`, `docs/UX_PRODUCT_STANDARD.md`, `docs/NOTEBOOK_ARCHITECTURE.md` do UpexNote Desktop.

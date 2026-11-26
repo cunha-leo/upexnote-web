@@ -1,0 +1,24 @@
+# QA — UpexNote Web R04
+
+## Execução (somente ambientes isolados)
+```powershell
+cd C:\Dev\upexnote-web\services\api
+.\.venv\Scripts\python.exe -m pytest -q
+cd C:\Dev\upexnote-web\apps\web
+npm.cmd run build
+npm.cmd test
+```
+
+## Validações
+- [x] API 5 testes automatizados: auth + revogação + CSRF, RAW/CLEAN, conflitos, isolamento tenant, paginação/deltas, tombstones, proibição de path local.
+- [x] UI Vite/TypeScript compila; 12 temas importados da v0.45 + teste de IDs.
+- [x] Browser E2E Edge local com dados sintéticos: login → importar RAW → Biblioteca → CLEAN → Caderno → Definições/Nord → viewport 1440/390 → logout e novo login, 9 verificações aprovadas. Capturas em `apps/web/qa/results/` ignoradas pelo Git.
+- [ ] Versão PostgreSQL 17 real com migração de schema.
+- [ ] Bridge Desktop SQLite outbox↔Web API, offline e conflitos S01–S03.
+- [ ] Identidade e licença Premium; não usar credenciais reais no QA.
+- [ ] Escalabilidade S07 com centenas de sessões e auditoria.
+- [ ] Paridade do editor rico Desktop e leitor da prévia por blocos.
+- [ ] Aprovação visual e gates de segurança de produção.
+
+## Segurança do teste
+Sintéticos `@example.test` apenas, banco local ignorado, sem áudio, sem credenciais reais, sem STT pago, sem acesso VPS. A cópia estática de `App.css` da main v0.45 é a base visual, não uma garantia de paridade pixel-a-pixel.
