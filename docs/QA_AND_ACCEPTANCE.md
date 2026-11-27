@@ -13,6 +13,7 @@ npm.cmd test
 - [x] API 5 testes automatizados: auth + revogação + CSRF, RAW/CLEAN, conflitos, isolamento tenant, paginação/deltas, tombstones, proibição de path local.
 - [x] UI Vite/TypeScript compila; 12 temas importados da v0.45 + teste de IDs.
 - [x] Browser E2E Edge local com dados sintéticos: login → importar RAW → Biblioteca → CLEAN → Caderno → Definições/Nord → viewport 1440/390 → logout e novo login, 9 verificações aprovadas. Capturas em `apps/web/qa/results/` ignoradas pelo Git.
+- [x] Paridade visual do login baseada diretamente no `LoginGate` Desktop v0.45; verificação em Edge do tema Nord inicial e dos botões OAuth desativados, revelar/ocultar senha, cadastro e retorno ao login. OAuth Web funcional segue pendente.
 - [x] Alembic inicial versionado, aplicado em SQLite sintético isolado e verificado sem drift (`upgrade head` e `check`).
 - [ ] Aplicar a migração PostgreSQL 17 real em ambiente autorizado, com backup, rollback e integração; Docker local estava indisponível.
 - [ ] Bridge Desktop SQLite outbox↔Web API, offline e conflitos S01–S03.

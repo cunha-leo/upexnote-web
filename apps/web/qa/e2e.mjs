@@ -9,10 +9,19 @@ const email="e2e-"+Date.now()+"@example.test";
 async function check(name){step=name;await page.screenshot({path:"qa/results/"+name+".png",fullPage:true});console.log("PASS",name)}
 try{
  await page.goto("http://127.0.0.1:5173",{waitUntil:"networkidle",timeout:30000});
- await page.getByRole("heading",{name:"Aceder ao workspace"}).waitFor({timeout:15000});await check("01-login");
+ await page.getByRole("heading",{name:"Iniciar sessão"}).waitFor({timeout:15000});
+ const bg=await page.locator("html").getAttribute("data-theme");
+ if(bg!=="nord")throw Error("Tema inicial inesperado: "+bg);
+ if(await page.getByRole("button",{name:/Continuar com Google/}).isEnabled())throw Error("OAuth Web não pode ser simulado");
+ if(await page.getByRole("button",{name:/Continuar com GitHub/}).isEnabled())throw Error("OAuth Web não pode ser simulado");
+ await check("01-login");
  await page.getByRole("button",{name:/criar conta/i}).click();
  await page.locator("#name").fill("QA Sintetico");await page.locator("#email").fill(email);await page.locator("#password").fill("qa-strong-password-for-local-test-123");
- await page.getByRole("button",{name:"Criar conta local",exact:true}).click();
+ await page.getByRole("button",{name:"Mostrar senha"}).click();
+ if(await page.locator("#password").getAttribute("type")!=="text")throw Error("Senha não ficou visível");
+ await page.getByRole("button",{name:"Ocultar senha"}).click();
+ if(await page.locator("#password").getAttribute("type")!=="password")throw Error("Senha não foi ocultada");
+ await page.getByRole("button",{name:"Criar conta",exact:true}).click();
  await page.getByRole("heading",{name:"Nova transcrição"}).waitFor({timeout:15000});await check("02-workspace");
  await page.locator("#trans-title").fill("QA SaaS Web");await page.locator("#trans-content").fill("Transcrição sintética de teste. Os dados são fictícios.");
  await page.getByRole("button",{name:/Salvar RAW na Biblioteca/i}).click();
@@ -36,10 +45,14 @@ try{
  await page.getByRole("button",{name:"Nord"}).click();await check("06-settings-nord");
  await page.setViewportSize({width:390,height:800});await check("07-mobile");
  await page.getByRole("button",{name:"Sair da conta"}).click();
- await page.getByRole("heading",{name:"Aceder ao workspace"}).waitFor({timeout:15000});await check("08-logout-clear-session");
+ await page.getByRole("heading",{name:"Iniciar sessão"}).waitFor({timeout:15000});await check("08-logout-clear-session");
  await page.locator("#email").fill(email);
  await page.locator("#password").fill("qa-strong-password-for-local-test-123");
- await page.getByRole("button",{name:"Entrar no UpexNote"}).click();
+ await page.getByRole("button",{name:"Mostrar senha"}).click();
+ if(await page.locator("#password").getAttribute("type")!=="text")throw Error("Senha não ficou visível");
+ await page.getByRole("button",{name:"Ocultar senha"}).click();
+ if(await page.locator("#password").getAttribute("type")!=="password")throw Error("Senha não foi ocultada");
+ await page.getByRole("button",{name:"Entrar",exact:true}).click();
  await page.getByRole("heading",{name:"Nova transcrição"}).waitFor({timeout:15000});await check("09-relogin");
  console.log("E2E_SUCCESS");
 }catch(e){console.error("E2E_FAILED_AT",step,e?.stack||String(e));await check("e2e-failure");process.exitCode=1}

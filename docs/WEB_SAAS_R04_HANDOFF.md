@@ -21,7 +21,7 @@ Referências consultadas diretamente:
 ## Resultado entregue nesta fatia
 
 - Repositório separado privado no GitHub, projeto local `C:\Dev\upexnote-web`, branch de trabalho.
-- React19 + Vite7 + TypeScript; paletas e tokens CSS da `main` Desktop v0.45 copiados literalmente; 12 temas, densidades compacta/confortável, escala de fonte.
+- React19 + Vite7 + TypeScript; paletas e tokens CSS da `main` Desktop v0.45 copiados literalmente; 12 temas, densidades compacta/confortável, escala de fonte. Login Web alinhado em 26/11/2026 ao `LoginGate` real da v0.45 (logomarca, cartão, ícones Google/GitHub, separador, campos, olho para senha, botão e texto institucional). Nord como tema inicial quando não há preferência Web anterior; tema persistido sempre prevalece. OAuth social **desabilitado** até integração real, sem simular login.
 - Navegação lateral com Transcrever, Biblioteca, Cadernos e Definições; layouts responsivos e estados de erro, vazio, carga. Não há administração interna exposta.
 - API FastAPI/SQLAlchemy desenhada para PostgreSQL, `/api/v1`; login com Argon2, cookie HttpOnly/SameSite=Strict/Secure em produção, revogação de sessão, CSRF em operações mutáveis, autorização por membro de workspace em consultas.
 - Entidades `transcript.raw`, `transcript.clean`, `document.preview`, `notebook.collection`, `notebook.note` e futuras entidades do Caderno; IDs UUID estáveis; `source_id` e `parent_id`, dados em tabelas `web_knowledge_entities`; RAW não pode ser atualizado. A API preserva cada camada como objeto distinto.

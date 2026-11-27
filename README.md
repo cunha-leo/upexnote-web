@@ -5,7 +5,7 @@ Aplicação **SaaS Web real** do UpexNote, separada do Desktop Personal/Internal
 > Desenvolvimento inicial na branch `feat/saas-foundation`. **Não há deploy em produção ou homologação comercial.** A baseline Desktop `v0.45.0` permanece intocada.
 
 ## Componentes
-- `apps/web` — React 19 + TypeScript + Vite, com **tokens, temas e classes CSS copiados diretamente** de `cunha-leo/upexnote` `main` (commit `f6f0d807`), sem usar Tauri.
+- `apps/web` — React 19 + TypeScript + Vite, com **tokens, temas e classes CSS copiados diretamente** de `cunha-leo/upexnote` `main` (commit `f6f0d807`), sem usar Tauri. Login replicado visualmente do `LoginGate` Desktop v0.45 (Nord inicial; preferências anteriores preservadas); botões OAuth visíveis porém não operacionais até integrar provedores Web.
 - `services/api` — FastAPI, SQLAlchemy, PostgreSQL 17, autenticação por cookie de sessão revogável + CSRF e isolamento de workspace.
 - `ops` — infraestrutura local de desenvolvimento, sem publicação na VPS.
 - `docs` — contrato de entidades, sincronização e QA.

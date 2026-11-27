@@ -14,8 +14,9 @@ const themeIds = new Set<string>(THEMES.map(([id]) => id));
 export function useAppearance() {
   const [theme, setTheme] = useState<Theme>(() => {
     const saved = localStorage.getItem("upexnote-web:theme");
-    return saved && themeIds.has(saved) ? saved as Theme
-      : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    // O login Personal v0.45 fornecido como referência usa a paleta Nord.
+    // Uma preferência anterior do navegador continua sempre a prevalecer.
+    return saved && themeIds.has(saved) ? saved as Theme : "nord";
   });
   const [density, setDensity] = useState<Density>(
     () => localStorage.getItem("upexnote-web:density") === "comfortable" ? "comfortable" : "compact"
