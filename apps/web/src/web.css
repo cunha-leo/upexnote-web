@@ -159,6 +159,9 @@ input[type="range"] { width:100%;accent-color:var(--accent); }
 .web-auth-page.profile-gate {
   min-height:100vh; min-height:100dvh; height:auto; width:100%;
   background:var(--bg); padding:24px 16px; gap:14px;
+  /* Paridade tipográfica do Desktop Personal v0.45 (fonte padrão e base 400). */
+  font-family:"Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font-weight:400;
 }
 .web-auth-brand.pg-head { gap:8px; }
 .web-auth-brand .wordmark { font-size:24px; font-weight:700; }
@@ -171,13 +174,13 @@ input[type="range"] { width:100%;accent-color:var(--accent); }
   border-radius:var(--radius-card); box-shadow:var(--shadow);
 }
 .web-auth-card.login-card .pg-title {
-  margin:0 0 13px; font-size:20px; letter-spacing:-.015em; font-weight:650;
+  margin:0 0 13px; font-size:calc(var(--fs-base) + 4px); letter-spacing:-.01em; font-weight:600;
   line-height:1.3; color:var(--text);
 }
 .web-auth-socials { display:flex; flex-direction:column; gap:10px; }
 .web-auth-card .social-btn {
   width:100%; min-height:35px; margin:0; padding:7px 11px;
-  font-size:14px; line-height:1.2; font-weight:600;
+  font-size:var(--fs-ui); line-height:1.2; font-weight:500;
   background:transparent; color:var(--text); border:1px solid var(--border);
   border-radius:var(--radius-ctl);
 }
@@ -188,7 +191,7 @@ input[type="range"] { width:100%;accent-color:var(--accent); }
 .web-auth-form { display:flex; flex-direction:column; gap:0; }
 .web-auth-form .web-auth-field { margin:0 0 13px; }
 .web-auth-form .web-auth-field label {
-  display:block; margin-bottom:7px; font-size:13px; font-weight:600;
+  display:block; margin-bottom:7px; font-size:var(--fs-sm); font-weight:500;
   color:var(--text-dim);
 }
 .web-auth-form .web-auth-field input {
@@ -213,13 +216,13 @@ input[type="range"] { width:100%;accent-color:var(--accent); }
 .web-auth-form .web-auth-submit.login-primary {
   width:100%; min-height:36px; border:1px solid var(--accent);
   background:var(--accent); color:var(--on-accent); padding:7px 13px;
-  font-size:14px; font-weight:650; border-radius:var(--radius-ctl);
+  font-size:var(--fs-ui); font-weight:500; border-radius:var(--radius-ctl);
 }
 .web-auth-form .web-auth-submit:hover:not(:disabled) {
   background:var(--accent-strong); border-color:var(--accent-strong);
 }
 .web-auth-card .login-links { margin-top:9px; }
-.web-auth-card .link-btn { font-size:13px; color:var(--text-dim); padding:5px 9px; }
+.web-auth-card .link-btn { font-size:var(--fs-sm); font-weight:500; color:var(--text-dim); padding:5px 9px; }
 .web-auth-card .link-btn:hover { color:var(--accent); }
 .web-auth-page .login-value-message {
   width:min(440px,calc(100vw - 40px)); margin:4px 0 0;
@@ -229,7 +232,7 @@ input[type="range"] { width:100%;accent-color:var(--accent); }
 @media(max-width:540px) {
   .web-auth-card.login-card { padding:22px 20px 19px; }
   .web-auth-brand .wordmark { font-size:22px; }
-  .web-auth-card .social-btn { font-size:13px; }
+  .web-auth-card .social-btn { font-size:var(--fs-ui); }
   .web-auth-page.profile-gate { gap:14px; padding:18px 10px; }
 }
 @media(max-height:690px) {

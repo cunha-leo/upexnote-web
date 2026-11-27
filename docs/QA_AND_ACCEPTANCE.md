@@ -14,7 +14,8 @@ npm.cmd test
 - [x] UI Vite/TypeScript compila; 12 temas importados da v0.45 + teste de IDs.
 - [x] Browser E2E Edge local com dados sintéticos: login → importar RAW → Biblioteca → CLEAN → Caderno → Definições/Nord → viewport 1440/390 → logout e novo login, 9 verificações aprovadas. Capturas em `apps/web/qa/results/` ignoradas pelo Git.
 - [x] Estrutura de login derivada do `LoginGate` Desktop v0.45, com Nord canônico e OAuth desativado de forma explícita, campos de e-mail/senha, mostrar/ocultar e cadastro.
-- [x] Correção de proporções Web em 27/11: cartão 440 × 444 px em desktop e fluido em mobile, tipografia de 13–20 px, sem rolagem horizontal nas cinco dimensões testadas (1478, 1366, 768, 390 e 320 px). Teste Playwright `apps/web/qa/login-layout.mjs`.
+- [x] Correção de proporções Web em 27/11: cartão 440 × 444 px em desktop e fluido em mobile, tipografia inicialmente de 13–20 px, sem rolagem horizontal nas cinco dimensões testadas (1478, 1366, 768, 390 e 320 px). Teste Playwright `apps/web/qa/login-layout.mjs`.
+- [x] Refinamento tipográfico alinhado ao CSS do Desktop v0.45: Segoe UI Variable Text, base 400, título 600/17 px, botões e rótulos 500, incluindo OAuth e Entrar; testes Playwright de pesos computados e ausência de overflow em 1478, 1366, 390 e 320 px (`apps/web/qa/login-typography.mjs`). Build, 2 testes unitários e 9 etapas E2E aprovados após o ajuste.
 - [ ] Homologação visual final pelo proprietário após verificar a comparação Desktop × Web. **Testes técnicos não equivalem a aceite de UX.** OAuth Google/GitHub segue não operacional no Web.
 - [x] Alembic inicial versionado, aplicado em SQLite sintético isolado e verificado sem drift (`upgrade head` e `check`).
 - [ ] Aplicar a migração PostgreSQL 17 real em ambiente autorizado, com backup, rollback e integração; Docker local estava indisponível.
