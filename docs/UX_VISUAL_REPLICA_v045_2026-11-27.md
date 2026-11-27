@@ -41,3 +41,12 @@
 - Paridade visual final a ser homologada pelo proprietário, tela a tela.
 
 **Estado:** Implementação visual em branch de desenvolvimento; não é release de produto nem SaaS comercial operacional.
+
+## Correção de fidelidade visual solicitada — 27/11/2026
+Comparação direta com cinco capturas da v0.45 e da Web:
+- a galeria de 12 temas usa agora largura compacta próxima à do Desktop, com **8+4** em janela de 1478px e menu recolhido (cartões ~159px); a versão anterior forçava quatro cartões esticados.
+- Definições contém apenas as quatro secções de origem: Aparência, Tipografia, Chaves e credenciais, Transcrições — Onde guardar.
+- Retirada a secção inventada **Conta Web**; retirada a acção inventada de aplicar tipografia; a lista de chaves segue a v0.45 Personal e termina em **Groq API Key**, não em OrcaRouter.
+- O cartão de armazenamento recupera o texto original, a etiqueta de modo local, o campo de pasta, os dois botões, as duas opções e as notas explicativas. É **réplica visual**; o browser não escreve na pasta nem envia telemetria.
+- Evidência automatizada: `qa/e2e-visual-parity.mjs` valida contagem (12 cartões, 8 por linha, 4 secções, 2 opções) e grava `v045-18-armazenamento.png` e `v045-18-credenciais.png` para inspeção humana.
+Não se deve tratar a equivalência visual como homologação do proprietário.

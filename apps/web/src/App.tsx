@@ -186,7 +186,7 @@ export default function App(){
             <SupportView/>
           </div>
           <div className={"view-pane"+(view==="settings"?"":" hidden")}>
-            <SettingsView session={session} appearance={appearance} onLogout={()=>void logout()}/>
+            <SettingsView appearance={appearance}/>
           </div>
         </div>
       </main>

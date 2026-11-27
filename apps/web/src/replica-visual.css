@@ -28,7 +28,7 @@
 .desktop-parity-shell .desktop-settings>.card{padding:var(--card-pad)}
 .desktop-parity-shell .desktop-settings .field{max-width:100%}
 .desktop-parity-shell .desktop-settings .field select{width:100%}
-.desktop-parity-shell .desktop-settings .theme-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.desktop-parity-shell .desktop-settings .theme-grid{grid-template-columns:repeat(auto-fill,minmax(158px,1fr));gap:10px}
 .desktop-parity-shell .desktop-settings .type-preview{margin-top:10px}
 .desktop-parity-shell .desktop-settings .desktop-type-sliders{gap:16px;margin-bottom:12px}
 .desktop-parity-shell .desktop-settings .desktop-type-sliders>.field{flex:1;min-width:170px}
@@ -96,7 +96,7 @@
 .desktop-modal-overlay .desktop-save-modal .desktop-modal-actions{display:flex;flex-direction:column;gap:10px;margin-top:20px}
 .desktop-modal-overlay .desktop-save-modal .desktop-modal-actions button{width:100%;min-height:35px}
 .desktop-modal-overlay .desktop-save-modal .desktop-modal-caption{font-size:var(--fs-xs);color:var(--text-dim);margin:9px 0 0}
-@media(max-width:1100px){.desktop-parity-shell .desktop-settings .theme-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+/* A galeria mantém os cartões com largura próxima à v0.45; colunas fluem conforme a janela. */
 @media(max-width:760px){
  .desktop-parity-shell .desktop-settings .theme-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
  .desktop-parity-shell .desktop-preview-section .preview-composer-grid{grid-template-columns:1fr}
@@ -129,4 +129,76 @@
 @media(max-width:700px){
   .desktop-parity-shell .desktop-library .desktop-engine-table-header{grid-template-columns:2fr repeat(4,1fr);font-size:9px;gap:5px;padding:6px}
   .desktop-parity-shell .desktop-library .desktop-engine-table-empty{padding:9px 6px}
+}
+
+/* Paridade exata da estrutura das Definições Desktop Personal v0.45. */
+.desktop-parity-shell .desktop-settings .desktop-settings-intro{
+  margin-top:-6px;
+  margin-bottom:16px;
+  line-height:1.45;
+}
+.desktop-parity-shell .desktop-settings .desktop-shadow-option{
+  margin-top:12px;
+}
+.desktop-parity-shell .desktop-settings .desktop-shadow-option label,
+.desktop-parity-shell .desktop-settings .desktop-storage-toggle{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  margin-bottom:0;
+  font-size:var(--fs-sm);
+  font-weight:500;
+  color:var(--text-dim);
+}
+.desktop-parity-shell .desktop-settings .desktop-shadow-option input,
+.desktop-parity-shell .desktop-settings .desktop-storage-toggle input{
+  accent-color:var(--accent);
+  width:15px;
+  height:15px;
+  flex:0 0 15px;
+  margin:0;
+}
+.desktop-parity-shell .desktop-settings .desktop-storage-toggle input:disabled{
+  opacity:1;
+}
+.desktop-parity-shell .desktop-settings .desktop-cred{
+  padding-top:var(--field-gap);
+  border-top:1px solid var(--border);
+}
+.desktop-parity-shell .desktop-settings .desktop-cred:first-of-type{border-top:0;padding-top:0}
+.desktop-parity-shell .desktop-settings .desktop-cred .cred-head{
+  display:flex;align-items:center;gap:10px;margin-bottom:6px;
+}
+.desktop-parity-shell .desktop-settings .desktop-cred .cred-head label{margin:0}
+.desktop-parity-shell .desktop-settings .desktop-cred .row{display:flex;gap:8px;align-items:center}
+.desktop-parity-shell .desktop-settings .desktop-visual-secret{
+  position:relative;flex:1;min-width:0;
+}
+.desktop-parity-shell .desktop-settings .desktop-visual-secret input{
+  display:block;width:100%;min-width:0;padding-right:42px;
+}
+.desktop-parity-shell .desktop-settings .desktop-visual-eye{
+  position:absolute;right:12px;top:50%;transform:translateY(-50%);
+  color:var(--text-dim);display:flex;align-items:center;pointer-events:none;
+}
+.desktop-parity-shell .desktop-settings .desktop-cred .row>button{flex:0 0 auto}
+.desktop-parity-shell .desktop-settings .desktop-storage-picker{
+  display:flex;align-items:center;gap:8px;
+}
+.desktop-parity-shell .desktop-settings .desktop-storage-picker input{
+  flex:1;min-width:0;width:auto;
+}
+.desktop-parity-shell .desktop-settings .desktop-storage-picker button{flex:0 0 auto}
+.desktop-parity-shell .desktop-settings .desktop-storage-panel .field{margin-bottom:var(--field-gap)}
+@media(max-width:760px){
+  .desktop-parity-shell .desktop-settings .desktop-storage-picker{flex-wrap:wrap}
+  .desktop-parity-shell .desktop-settings .desktop-storage-picker input{flex-basis:100%}
+}
+
+/* A representação visual mantém a aparência dos botões Desktop mesmo inativos. */
+.desktop-parity-shell .desktop-settings .desktop-storage-picker button:disabled{
+  opacity:1;color:var(--text);background:transparent;border-color:var(--border);
+}
+.desktop-parity-shell .desktop-settings .desktop-cred .row>button:disabled{
+  opacity:1;color:var(--on-accent);background:var(--accent);border-color:var(--accent);
 }

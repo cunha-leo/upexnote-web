@@ -91,7 +91,26 @@ try {
   await page.locator(".nav").getByRole("button",{name:"Definições"}).click();
   await page.locator(".theme-grid").waitFor();
   ensure(await page.locator(".theme-card").count()===12,"Theme cards mismatch");
+  const themeCards=await page.locator(".theme-card").evaluateAll(nodes=>nodes.map(n=>{
+    const r=n.getBoundingClientRect();return {top:Math.round(r.top),width:Math.round(r.width)};
+  }));
+  const firstThemeRow=themeCards.filter(c=>c.top===themeCards[0].top).length;
+  ensure(firstThemeRow===8,"Desktop expects 8 theme cards per row, found "+firstThemeRow);
+  ensure(Math.max(...themeCards.map(c=>c.width))<190,"Theme cards are stretched");
+  ensure(await page.locator(".desktop-settings > section.card").count()===4,
+    "Desktop Personal has exactly four Settings sections");
+  ensure(await page.getByText("CONTA WEB",{exact:true}).count()===0,"Invented account section");
+  ensure(await page.getByText("Groq API Key",{exact:true}).count()===1,"Original Groq credential missing");
+  ensure(await page.locator(".desktop-storage-panel .desktop-storage-toggle").count()===2,
+    "Storage switches mismatch");
+  console.log("SETTINGS_PARITY",JSON.stringify({firstThemeRow,cardWidth:themeCards[0].width,sections:4}));
   await shot("18-definicoes-temas");
+  await page.locator(".desktop-storage-panel").screenshot({
+    path:"qa/results/v045-18-armazenamento.png"
+  });
+  await page.locator(".desktop-credential-panel").screenshot({
+    path:"qa/results/v045-18-credenciais.png"
+  });
   await page.locator("#typ-font").selectOption("inter");
   await page.getByRole("button",{name:"Nord",exact:true}).click();
   await shot("19-definicoes-tipografia");
