@@ -31,3 +31,12 @@ npm.cmd test
 
 ## Segurança do teste
 Sintéticos `@example.test` apenas, banco local ignorado, sem áudio, sem credenciais reais, sem STT pago, sem acesso VPS. A cópia estática de `App.css` da main v0.45 é a base visual, não uma garantia de paridade pixel-a-pixel.
+
+## Revalidação pós-correção de composição Desktop — 27/11
+
+- [x] Comparação de estrutura com código Desktop `App.tsx`/`App.css` v0.45 e DOCX visual histórico (65 capturas; documentação histórica, não baseline mais recente).
+- [x] Testes API de isolamento por workspace para novos indicadores Biblioteca (totais reais, custos ausentes = null).
+- [x] Build TypeScript/Vite e navegação Browser em `qa/e2e-parity.mjs`, com dados sintéticos: importar RAW → Biblioteca/indicadores → detalhe/CLEAN → árvore/Caderno/nota → anotação/painel lateral → Aparência/Tipografia, teste viewport estreito.
+- [ ] Aceite humano da correspondência estrutural em Transcrever, Biblioteca, Cadernos, Definições (o login continua aprovado provisoriamente).
+- [ ] Migrar editor rico completo e painel de versões; STT Web/preview e OAuth ainda indisponíveis.
+- [ ] Teste PostgreSQL 17 e bridge Desktop real; sem mudar VPS/prod neste incremento.

@@ -1,7 +1,7 @@
 name: UpexNote Web — Verify
 on:
   push:
-    branches: ["feat/**", "main"]
+    branches: ["feat/**", "fix/**", "main"]
   pull_request:
     branches: ["main"]
 permissions:

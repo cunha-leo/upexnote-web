@@ -3,7 +3,8 @@ import ReactDOM from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import "./desktop-theme.css";
 import "./web.css";
-import "./workspace-refinement.css";
+import "./desktop-parity.css";
+import "@fontsource-variable/inter";
 import App from "./App";
 
 const query = new QueryClient({ defaultOptions: {

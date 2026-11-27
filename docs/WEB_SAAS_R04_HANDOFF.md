@@ -68,3 +68,20 @@ Referências consultadas diretamente:
 Para avançar: 1) inspeção visual em Edge/Chrome (resoluções 1440 e 390, 12 temas); 2) testes API E2E login, RAW/CLEAN, Caderno, logout, reconexão; 3) Postgres17 real em Docker local ou staging autorizado; 4) validar a migração Alembic inicial `0f0c6b96dbd0` em PostgreSQL real; 5) bridge Desktop outbox/checkpoint e conflitos; 6) paridade dos componentes avançados do Caderno e Structured Preview; 7) gates segurança/identidade Premium; 8) teste S01–S07 e performance.
 
 **Sem alteração** da main Desktop, da branch Recorder, da VPS ou do Recovery R04 original.
+## Correção de desvio de UX — 27/11/2026
+
+**Situação:** a primeira interface Web foi considerada incompatível com a visão do Desktop pelo proprietário. **Retiradas as declarações anteriores de paridade visual interna**: tokens CSS e testes de propriedades não demonstram equivalência estrutural.
+
+**Fonte de autoridade:** código real da `main` Desktop Personal v0.45 (classes `.sidebar`, `.card`, `.lib-pane`, `.stat-grid`, `.lib-list`, `.nb-workspace`, `.theme-grid`, `.type-preview`). O DOCX de documentação visual do Recovery contém 65 screenshots de uma versão histórica e é usado **apenas como apoio**, não como substituição do código v0.45.
+
+**Branch isolada:** `fix/web-desktop-parity` sobre `feat/saas-foundation`, sem alteração do Desktop/Recorder/main e sem deploy. LoginGate aprovado preservado.
+
+**Reestruturação efetivamente feita, não somente CSS:**
+- Shell reproduz título e navegação anterior/próxima, menu lateral, rodapé Aparência/Recolher/perfil, com recolhimento automático ao abrir Cadernos.
+- Transcrever: painel vertical e sequência de campos do Desktop; sem cartão hero, sem colunas publicitárias. O botão STT fica desativado, pois não existe processamento Web aprovado; importação RAW textual permanece operante em área expansível.
+- Biblioteca: indicadores simples, busca e lista de itens (em vez de tabela genérica), detalhe e prévia com composição derivada do Desktop. Resumo API protegido por workspace retorna contagens reais e **null** para métricas de custo/duração indisponíveis; não inventar números.
+- Cadernos: árvore hierárquica, editor central, painel lateral com seis abas e divisórias redimensionáveis. Editor atual é Markdown **e não** o editor rico completo do Desktop; algumas abas já operam sobre entidades genéricas, âncoras/versões completas ainda pendentes.
+- Definições: estrutura Aparência → Tipografia → Conta/Credenciais, galeria `theme-card` com os 12 temas originais, densidade, tamanho e peso. O Web só tem fontes Segoe/Inter habilitadas neste incremento e não recebe API Keys em browser.
+- CSS de compatibilidade explícito `desktop-parity.css`; `workspace-refinement.css` da Web anterior não é importado. Login original não foi reescrito.
+
+**Gates reais:** inspeção comparativa do proprietário para cada tela; paridade de editor, opções de STT, prévia estruturada, credenciais BYOK, conta Premium e sincronização real seguem abertos. **Nunca declarar Homologado com base apenas em screenshot automatizado**.

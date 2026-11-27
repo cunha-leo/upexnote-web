@@ -13,6 +13,11 @@ export type Entity = {
 export type Identity = { id: string; email: string; display_name: string };
 export type Workspace = { id: string; name: string; role: string };
 export type AuthSession = { user: Identity; csrf: string; workspaces: Workspace[] };
+export type WorkspaceSummary = {
+  transcriptions_total:number; clean_total:number; notebooks_total:number; notes_total:number;
+  cost_total:number|null; audio_processed_seconds:number|null;
+  avg_processing_seconds:number|null; by_engine:unknown[];
+};
 export type Page = { items: Entity[]; next_cursor: string | null };
 export type Delta = { changes: Array<{ seq: number; operation: string; entity: Entity; revision: number }>; next_cursor: number; has_more: boolean };
 
@@ -59,6 +64,7 @@ export const webApi = {
   login: (email: string, password: string) =>
     request<AuthSession>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
   logout: () => request<{ ok: boolean }>("/auth/logout", { method: "POST" }),
+  summary: (ws: string) => request<WorkspaceSummary>(`/workspaces/${encodeURIComponent(ws)}/summary`),
   list: (ws: string, options: { kind?: Kind; q?: string; cursor?: string; source_id?: string; limit?: number } = {}) => {
     const qs = new URLSearchParams();
     Object.entries(options).forEach(([k, v]) => { if (v !== undefined && v !== "") qs.set(k, String(v)); });

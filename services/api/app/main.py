@@ -15,7 +15,7 @@ from argon2 import PasswordHasher, exceptions as argon_errors
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import and_, or_, select, text
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -264,6 +264,25 @@ def create_app(database_url: str | None = None, session_secret: str | None = Non
         db.commit()
         response.delete_cookie(COOKIE, path="/api")
         return {"ok": True}
+
+    @app.get("/api/v1/workspaces/{workspace_id}/summary")
+    def workspace_summary(workspace_id: str,
+                          auth: tuple[User, AuthSession] = Depends(credentials),
+                          db: Session = Depends(get_db)):
+        authorize(db, workspace_id, auth[0])
+        grouped = db.execute(select(Entity.kind, func.count(Entity.id))
+                .where(Entity.workspace_id == workspace_id, Entity.deleted_ms.is_(None))
+                .group_by(Entity.kind)).all()
+        counts = {kind: amount for kind, amount in grouped}
+        return {
+            "transcriptions_total": counts.get("transcript.raw", 0),
+            "clean_total": counts.get("transcript.clean", 0),
+            "notebooks_total": counts.get("notebook.collection", 0),
+            "notes_total": counts.get("notebook.note", 0),
+            # Ausentes do contrato inicial, nunca inventar métricas.
+            "cost_total": None, "audio_processed_seconds": None,
+            "avg_processing_seconds": None, "by_engine": [],
+        }
 
     @app.get("/api/v1/workspaces/{workspace_id}/entities")
     def list_entities(workspace_id: str, kind: str | None = None, q: str = "", source_id: str | None = None, cursor: str | None = None,

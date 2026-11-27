@@ -107,3 +107,21 @@ def test_soft_delete_creates_sync_tombstone(client):
     changes=client.get(f"/api/v1/workspaces/{ws}/changes").json()
     assert changes["changes"][-1]["operation"]=="delete"
     assert changes["changes"][-1]["entity"]["deleted_ms"] is not None
+
+def test_workspace_summary_respects_tenant_and_never_invents_costs(client):
+    workspace, csrf = register(client, "summary-a@example.test")
+    raw = entity()
+    assert client.post(base(client, workspace), json=raw, headers={"X-CSRF-Token":csrf}).status_code == 201
+    clean = entity("transcript.clean", source_id=raw["id"])
+    assert client.post(base(client, workspace), json=clean, headers={"X-CSRF-Token":csrf}).status_code == 201
+    response = client.get(f"/api/v1/workspaces/{workspace}/summary")
+    assert response.status_code == 200
+    report = response.json()
+    assert report["transcriptions_total"] == 1
+    assert report["clean_total"] == 1
+    assert report["cost_total"] is None
+    assert report["audio_processed_seconds"] is None
+    assert client.post("/api/v1/auth/logout", headers={"X-CSRF-Token":csrf}).status_code == 200
+    another, _ = register(client,"summary-b@example.test")
+    assert client.get(f"/api/v1/workspaces/{workspace}/summary").status_code == 404
+    assert client.get(f"/api/v1/workspaces/{another}/summary").json()["transcriptions_total"] == 0

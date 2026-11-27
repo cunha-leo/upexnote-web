@@ -21,6 +21,11 @@ export function useAppearance() {
   const [density, setDensity] = useState<Density>(
     () => localStorage.getItem("upexnote-web:density") === "comfortable" ? "comfortable" : "compact"
   );
+  const [font, setFont] = useState<"segoe"|"inter">(() => localStorage.getItem("upexnote-web:font")==="inter"?"inter":"segoe");
+  const [weight, setWeight] = useState(() => {
+    const n=Number(localStorage.getItem("upexnote-web:weight"));
+    return Number.isFinite(n)&&n>=300&&n<=600?n:400;
+  });
   const [scale, setScale] = useState(() => {
     const n = Number(localStorage.getItem("upexnote-web:scale"));
     return n >= 0.9 && n <= 1.15 ? n : 1;
@@ -29,9 +34,15 @@ export function useAppearance() {
     document.documentElement.dataset.theme = theme;
     document.documentElement.dataset.density = density;
     document.documentElement.style.setProperty("--font-scale", String(scale));
+    document.documentElement.style.setProperty("--fw-base", String(weight));
+    document.documentElement.style.setProperty("--font-sans", font==="inter"
+      ? "'Inter Variable', 'Segoe UI', sans-serif"
+      : "'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif");
     localStorage.setItem("upexnote-web:theme", theme);
     localStorage.setItem("upexnote-web:density", density);
     localStorage.setItem("upexnote-web:scale", String(scale));
-  }, [theme,density,scale]);
-  return { theme,setTheme,density,setDensity,scale,setScale };
+    localStorage.setItem("upexnote-web:font",font);
+    localStorage.setItem("upexnote-web:weight",String(weight));
+  }, [theme,density,scale,font,weight]);
+  return { theme,setTheme,density,setDensity,scale,setScale,font,setFont,weight,setWeight };
 }
