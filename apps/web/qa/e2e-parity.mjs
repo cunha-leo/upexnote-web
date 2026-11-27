@@ -43,14 +43,14 @@ try{
  await page.getByText("Registro original do teste").waitFor();
  await shot("03-library");
  await page.locator("button.lib-row").first().click();
- await page.getByRole("button",{name:"Criar CLEAN"}).waitFor();
+ await page.getByRole("button",{name:"Editar",exact:true}).waitFor();
  await shot("04-library-detail");
- await page.getByRole("button",{name:"Criar CLEAN"}).click();
+ await page.getByRole("button",{name:"Editar",exact:true}).click();
  await page.getByRole("textbox",{name:"Conteúdo CLEAN"}).fill("CLEAN derivado sintético, separado do RAW.");
  await page.getByRole("button",{name:"Salvar CLEAN"}).click();
  await page.getByText("CLEAN atualizado.").waitFor({timeout:12000});
  await shot("05-library-clean");
- await page.locator(".nav").getByRole("button",{name:"Cadernos"}).click();
+ await page.locator(".nav").getByRole("button",{name:"Caderno"}).click();
  await page.locator(".nb-workspace").waitFor();
  await shot("06-notebooks-empty");
  await page.locator(".nb-sidebar-header button[title='Novo Caderno']").click();
@@ -63,7 +63,7 @@ try{
  await page.getByRole("textbox",{name:"Título da nota"}).fill("Nota integrada");
  await page.getByRole("textbox",{name:"Editor da nota"}).fill("Conteúdo teste da nota.\nOutra linha.");
  await page.getByRole("button",{name:"Salvar nota"}).click();
- await page.getByText("Alterações guardadas").waitFor({timeout:12000});
+ await page.locator(".desktop-rich-note-view").waitFor({timeout:12000});
  await shot("07-notebook-editor");
  await page.getByRole("button",{name:"Anotações"}).click();
  await page.getByRole("textbox",{name:"Nova anotação"}).fill("Comentário da nota.");

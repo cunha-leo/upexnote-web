@@ -1,7 +1,8 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, FileText, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import { ErrorNotice, Loading } from "../components/Feedback";
+import { DocumentReader, PreviewExperience, type VisualDocument } from "./PreviewExperience";
 import { type Entity, formatDate, isConflict, webApi } from "../lib/api";
 
 function formatMoney(value:number|null){return value===null?"—": "$"+value.toFixed(4)}
@@ -20,7 +21,7 @@ function TranscriptDetail({ws,accountId,raw,onBack,onNotebook}:{
   const previewQuery=useQuery({queryKey:["entities",accountId,ws,"preview",raw.id],
     queryFn:()=>webApi.list(ws,{kind:"document.preview",source_id:raw.id,limit:20})});
   const clean=cleanQuery.data?.items[0];
-  const [preview,setPreview]=useState<Entity|null>(null);
+  const [activeDocument,setActiveDocument]=useState<VisualDocument|null>(null);
   const [editing,setEditing]=useState(false);
   const [draft,setDraft]=useState("");
   const [saved,setSaved]=useState(false);
@@ -54,18 +55,22 @@ function TranscriptDetail({ws,accountId,raw,onBack,onNotebook}:{
     }catch(e){setError(e)}
     finally{setBusy(false)}
   }
+  if(activeDocument)return <DocumentReader doc={activeDocument} ws={ws} accountId={accountId}
+    onBack={()=>setActiveDocument(null)} onNotebook={onNotebook}/>;
   return <div className="desktop-library-detail">
     <section className="card">
       <div className="detail-head">
         <button className="secondary" onClick={onBack} disabled={busy}>Voltar</button>
         <h2 className="detail-title" title={raw.title}>{raw.title}</h2>
-        {!editing&&<button className="secondary" onClick={()=>{setEditing(true);setDraft(clean?.body??raw.body);setSaved(false)}}>
-          {clean?"Editar CLEAN":"Criar CLEAN"}</button>}
-        <button className="secondary" onClick={()=>void navigator.clipboard.writeText(clean?.body??raw.body)}>Copiar</button>
-        {!removeConfirm?<button className="secondary btn-danger" onClick={()=>setRemoveConfirm(true)}>Excluir</button>
+        {!editing?<><button className="secondary" onClick={()=>{setEditing(true);setDraft(clean?.body??raw.body);setSaved(false)}}>
+          Editar</button>
+          <button className="secondary" onClick={()=>void navigator.clipboard.writeText(clean?.body??raw.body)}>Copiar</button></>:
+          <><button type="submit" form="clean-form" aria-label="Salvar CLEAN" disabled={busy}>{busy?"Guardando...":"Guardar"}</button>
+            <button className="secondary" onClick={()=>setEditing(false)} disabled={busy}>Cancelar</button></>}
+        {!editing&&(!removeConfirm?<button className="secondary btn-danger" onClick={()=>setRemoveConfirm(true)}>Apagar</button>
         :<><span className="muted">Excluir esta transcrição?</span>
           <button className="btn-danger-solid" onClick={()=>void remove()} disabled={busy}>Confirmar</button>
-          <button className="secondary" onClick={()=>setRemoveConfirm(false)}>Cancelar</button></>}
+          <button className="secondary" onClick={()=>setRemoveConfirm(false)}>Cancelar</button></>)}
       </div>
       <div className="result-head">
         <span className="badge badge-id" title={raw.id}>{raw.id.slice(0,8)}</span>
@@ -74,47 +79,17 @@ function TranscriptDetail({ws,accountId,raw,onBack,onNotebook}:{
         <span className="badge">{formatDate(raw.created_ms)}</span>
       </div>
       {error!=null&&<ErrorNotice error={error}/>}
-      <section className="preview-section">
-        <div className="preview-section-head">
-          <div className="preview-section-copy">
-            <span className="preview-kicker">BIBLIOTECA</span>
-            <h3>Prévia estruturada</h3>
-            <p>{previewQuery.data?.items.length?"Leia documentos gerados como referência.":"Nenhuma prévia estruturada disponível para esta transcrição."}</p>
-          </div>
-          <button className="secondary preview-create" disabled title="Requer configurar a geração estruturada na API Web">
-            + Criar prévia
-          </button>
-        </div>
-        {previewQuery.isLoading?<Loading/>:previewQuery.error?<ErrorNotice error={previewQuery.error}/>:
-        previewQuery.data?.items.length?
-          <div className="preview-list">{previewQuery.data.items.map(doc=>
-            <button key={doc.id} className="preview-item" onClick={()=>setPreview(doc)}>
-              <span className="preview-item-icon"><FileText size={17}/></span>
-              <span className="preview-item-copy"><strong>{doc.title}</strong>
-                <span>{formatDate(doc.created_ms)} · Somente leitura</span></span>
-              <span className="preview-readonly">Leitura</span><ChevronRight size={16}/>
-            </button>)}</div>
-          :<div className="preview-empty"><FileText size={18}/><span>Nenhum documento estruturado.</span></div>}
-      </section>
-      {preview&&<section className="preview-section">
-        <div className="detail-head"><h3>{preview.title}</h3>
-          <button className="secondary" onClick={()=>setPreview(null)}>Fechar leitura</button>
-          <button className="secondary" onClick={onNotebook}>Abrir Cadernos</button>
-        </div>
-        <pre className="transcript">{preview.body}</pre>
-      </section>}
+      {previewQuery.isLoading?<Loading label="A carregar prévias…"/>:
+        previewQuery.error?<ErrorNotice error={previewQuery.error}/>:
+        <PreviewExperience raw={raw} documents={previewQuery.data?.items??[]} onRead={setActiveDocument}/>}
       <div className="desktop-lib-text-title">
         <h3>{clean?"Transcrição CLEAN":"Transcrição RAW"}</h3>
         <span className="badge">{clean?"Camada editável":"Original imutável"}</span>
       </div>
       {cleanQuery.isLoading?<Loading/>:cleanQuery.error?<ErrorNotice error={cleanQuery.error}/>:
-      editing?<form className="desktop-clean-form" onSubmit={e=>void save(e)}>
-        <textarea aria-label="Conteúdo CLEAN" value={draft} maxLength={500000}
+      editing?<form id="clean-form" className="desktop-clean-form" onSubmit={e=>void save(e)}>
+        <textarea aria-label="Conteúdo CLEAN" className="transcript edit-area" value={draft} maxLength={500000}
           onChange={e=>setDraft(e.currentTarget.value)}/>
-        <div className="row wrap">
-          <button type="submit" disabled={busy}>{busy?"Salvando…":"Salvar CLEAN"}</button>
-          <button type="button" className="secondary" onClick={()=>setEditing(false)}>Cancelar</button>
-        </div>
       </form>
       :<pre className="transcript">{clean?.body??raw.body}</pre>}
       {saved&&<div className="engine-info">CLEAN atualizado. O RAW original permanece intacto.</div>}
@@ -159,6 +134,12 @@ export function LibraryView({ws,accountId,onNotebook}:{
         <div className="stat"><div className="stat-val">{formatDuration(summary.data?.audio_processed_seconds??null)}</div><div className="stat-lbl">ÁUDIO PROCESSADO</div></div>
         <div className="stat"><div className="stat-val">{formatDuration(summary.data?.avg_processing_seconds??null)}</div><div className="stat-lbl">TEMPO MÉDIO</div></div>
       </div>}
+      <div className="desktop-engine-summary-table">
+        <div className="desktop-engine-table-header">
+          <span>MOTOR</span><span>TRANSCRIÇÕES</span><span>CUSTO</span><span>ÁUDIO</span><span>TEMPO MÉDIO</span>
+        </div>
+        <div className="desktop-engine-table-empty">Aguardando métricas por motor deste workspace.</div>
+      </div>
       {summary.data?.cost_total===null&&<div className="engine-info">Valores de custo e duração dependem de metadados ainda não migrados do Desktop; não são estimativas.</div>}
     </section>
     <section className="card">
@@ -178,10 +159,12 @@ export function LibraryView({ws,accountId,onNotebook}:{
           <button key={item.id} className="lib-row" onClick={()=>setSelectedId(item.id)}>
             <span className="lib-dot ok" title="RAW original preservado"/>
             <span className="lib-main"><span className="lib-name">{item.title}</span>
-              <span className="lib-sub">#{item.id.slice(0,8)} · {formatDate(item.created_ms)} · {String(item.attributes.origin??"Web")}</span>
+              <span className="lib-sub">#{item.id.slice(0,8)} · {String(item.attributes.engine??item.attributes.origin??"Web")} · {formatDate(item.created_ms)} · {String(item.attributes.language??"—")}</span>
             </span>
-            <span className="lib-meta"><span className="badge">RAW</span>
-              <span className="badge">Rev. {item.revision}</span></span>
+            <span className="lib-meta">
+              <span className="badge">{typeof item.attributes.duration_s==="number"?formatDuration(item.attributes.duration_s):"—"}</span>
+              <span className="badge">{typeof item.attributes.cost_usd==="number"?formatMoney(item.attributes.cost_usd):"—"}</span>
+            </span>
           </button>)}</div>:
         <div className="lib-empty">{search?"Nenhuma transcrição corresponde à pesquisa.":"Nenhuma transcrição guardada no workspace."}</div>}
       <div className="desktop-library-pagination">

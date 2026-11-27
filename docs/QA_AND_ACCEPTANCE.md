@@ -40,3 +40,14 @@ Sintéticos `@example.test` apenas, banco local ignorado, sem áudio, sem creden
 - [ ] Aceite humano da correspondência estrutural em Transcrever, Biblioteca, Cadernos, Definições (o login continua aprovado provisoriamente).
 - [ ] Migrar editor rico completo e painel de versões; STT Web/preview e OAuth ainda indisponíveis.
 - [ ] Teste PostgreSQL 17 e bridge Desktop real; sem mudar VPS/prod neste incremento.
+
+## Gate de réplica visual da v0.45 — 27/11/2026
+- [x] LoginGate aprovado provisoriamente **preservado sem reescrita**.
+- [x] Sidebar expandida/recolhida, Suporte, Transcrever/URL/Provedor, Biblioteca com tabela de motores, detalhe RAW/CLEAN, compositor de prévia, documento visual, modal Salvar no Caderno, Caderno com árvore + editor + seis painéis, Definições completas em composição.
+- [x] Playwright `qa/e2e-visual-parity.mjs`: **20/20 estados percorridos**, sem erros de JavaScript, sem scroll horizontal nos viewports testados (1478x960 e 390x844). Capturas ignoradas pelo Git.
+- [x] Regressão `qa/e2e.mjs`: **11 estados percorridos**; API `pytest`: **6/6**; frontend unitários **2/2**; build TypeScript/Vite aprovado; login: layout e tipografia aprovados.
+- [x] Simulações de IA, Suporte, modal de destino, ZIP/DOCX, credenciais e STT identificadas como não conectadas. Nenhum dado de media ou chave enviado.
+- [ ] Aceite de **fidelidade visual** pelo proprietário comparando com as capturas da v0.45. Não afirmar que testes técnicos provam paridade pixel-a-pixel.
+- [ ] Etapa futura: funcionalidades reais de edição rica, sincronização, OAuth, PostgreSQL 17 e integração SaaS.
+
+Fonte da matriz: `docs/UX_VISUAL_REPLICA_v045_2026-11-27.md`.

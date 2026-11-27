@@ -85,3 +85,11 @@ Para avançar: 1) inspeção visual em Edge/Chrome (resoluções 1440 e 390, 12 
 - CSS de compatibilidade explícito `desktop-parity.css`; `workspace-refinement.css` da Web anterior não é importado. Login original não foi reescrito.
 
 **Gates reais:** inspeção comparativa do proprietário para cada tela; paridade de editor, opções de STT, prévia estruturada, credenciais BYOK, conta Premium e sincronização real seguem abertos. **Nunca declarar Homologado com base apenas em screenshot automatizado**.
+
+## Continuidade visual v0.45 — 27/11/2026
+O pedido do proprietário passou a ser **espelhamento visual 1:1 primeiro**, e integração depois.
+A réplica de 20 estados do Desktop está implementada na branch `fix/web-desktop-parity`.
+Consulte `docs/UX_VISUAL_REPLICA_v045_2026-11-27.md` para fronteiras de simulação,
+e `apps/web/qa/e2e-visual-parity.mjs` para percursos em Edge com dados sintéticos.
+Esta entrega **não** significa que as telas foram homologadas pelo proprietário ou
+que os fluxos de prévia, suporte, STT e modais estejam integrados ao backend.

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { BookOpen, ChevronLeft, ChevronRight, LibraryBig, LogOut, Mic, Palette, PanelLeftClose, PanelLeftOpen, Settings, Wifi, WifiOff } from "lucide-react";
+import { BookOpen, ChevronLeft, ChevronRight, LibraryBig, LogOut, MessageCircle, Mic, Palette, PanelLeftClose, PanelLeftOpen, Settings, Wifi, WifiOff } from "lucide-react";
 import { AuthGate } from "./components/AuthGate";
 import { BrandMark, Wordmark } from "./components/Brand";
 import { ErrorNotice, Loading } from "./components/Feedback";
@@ -10,12 +10,14 @@ import { TranscribeView } from "./views/TranscribeView";
 import { LibraryView } from "./views/LibraryView";
 import { NotebooksView } from "./views/NotebooksView";
 import { SettingsView } from "./views/SettingsView";
+import { SupportView } from "./views/SupportView";
 
-type View = "transcribe" | "library" | "notebooks" | "settings";
+type View = "transcribe" | "library" | "notebooks" | "support" | "settings";
 const NAV: {id:View; label:string; icon:typeof BookOpen}[] = [
   {id:"transcribe",label:"Transcrever",icon:Mic},
   {id:"library",label:"Biblioteca",icon:LibraryBig},
-  {id:"notebooks",label:"Cadernos",icon:BookOpen},
+  {id:"notebooks",label:"Caderno",icon:BookOpen},
+  {id:"support",label:"Suporte",icon:MessageCircle},
   {id:"settings",label:"Definições",icon:Settings},
 ];
 const validHash = ():View => {
@@ -179,6 +181,9 @@ export default function App(){
           </div>
           <div className={"view-pane"+(view==="notebooks"?"":" hidden")}>
             <NotebooksView ws={workspace.id} accountId={session.user.id}/>
+          </div>
+          <div className={"view-pane"+(view==="support"?"":" hidden")}>
+            <SupportView/>
           </div>
           <div className={"view-pane"+(view==="settings"?"":" hidden")}>
             <SettingsView session={session} appearance={appearance} onLogout={()=>void logout()}/>

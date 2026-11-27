@@ -1,14 +1,26 @@
-import { type ChangeEvent, type FormEvent, useState } from "react";
+import { type ChangeEvent, type FormEvent, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, FileText, FolderOpen } from "lucide-react";
+import { CheckCircle2, FileText, FolderOpen, Link2 } from "lucide-react";
 import { ErrorNotice } from "../components/Feedback";
 import { webApi } from "../lib/api";
 
-/** Transcrição segue a ordem de campos do Desktop Personal v0.45.
- * Mídia/STT ainda não ativados na Web. Só o percurso RAW textual é real.
+const ENGINE_MODELS:Record<string,string[]>={
+  AssemblyAI:["AssemblyAI Universal-3.5 Pro (recomendado)","AssemblyAI STT-3.7 (benchmark pendente)"],
+  OpenAI:["gpt-4o-transcribe","whisper-1"],
+  Deepgram:["Nova-3","Nova-2"],
+};
+/** Espelho visual do painel Transcrever da v0.45.
+ * Sem upload de áudio/vídeo e sem execução de STT no Web.
+ * Importar texto RAW é a única ação que persiste conteúdo na API.
  */
-export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:string;onLibrary:()=>void}) {
+export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:string;onLibrary:()=>void}){
   const client=useQueryClient();
+  const mediaPicker=useRef<HTMLInputElement>(null);
+  const [mediaName,setMediaName]=useState("");
+  const [videoUrl,setVideoUrl]=useState("");
+  const [urlNotice,setUrlNotice]=useState(false);
+  const [provider,setProvider]=useState("AssemblyAI");
+  const [model,setModel]=useState(ENGINE_MODELS.AssemblyAI[0]);
   const [importOpen,setImportOpen]=useState(false);
   const [fileName,setFileName]=useState("");
   const [title,setTitle]=useState("");
@@ -17,17 +29,17 @@ export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:str
   const [error,setError]=useState<unknown>(null);
   const [saved,setSaved]=useState(false);
 
-  async function chooseTextFile(event:ChangeEvent<HTMLInputElement>) {
+  async function chooseTextFile(event:ChangeEvent<HTMLInputElement>){
     const file=event.currentTarget.files?.[0];
     if(!file)return;
     setError(null);
     if(file.size>500000){
-      setError("Arquivo de texto acima do limite de 500 KB. Não foi enviado ao servidor.");
+      setError("Arquivo de texto acima do limite de 500 KB. Nenhum dado foi enviado.");
       return;
     }
-    const content=await file.text();
+    const rawText=await file.text();
     setTitle(file.name.replace(/\.[^.]+$/,""));
-    setFileName(file.name);setText(content);setImportOpen(true);setSaved(false);
+    setFileName(file.name);setText(rawText);setImportOpen(true);setSaved(false);
     event.currentTarget.value="";
   }
   async function save(event:FormEvent){
@@ -44,34 +56,59 @@ export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:str
   }
   return <div className="desktop-transcribe">
     <section className="card">
-      <h2>TRANSCRIÇÃO</h2>
+      <h2>TRANSCREVER</h2>
       <div className="field">
         <label htmlFor="desktop-media-file">Vídeo ou áudio</label>
         <div className="row">
-          <input id="desktop-media-file" type="text" readOnly disabled
-            placeholder="Captura de áudio/vídeo ainda indisponível na versão Web"/>
-          <button type="button" className="secondary" disabled title="A captura de mídia Web ainda não está habilitada">Procurar…</button>
+          <input id="desktop-media-file" value={mediaName} onChange={e=>setMediaName(e.currentTarget.value)}
+            placeholder="Escolhe um ficheiro ou cola aqui o caminho..." aria-label="Vídeo ou áudio"/>
+          <button type="button" className="secondary" onClick={()=>mediaPicker.current?.click()}>Escolher...</button>
+          <input ref={mediaPicker} type="file" accept="audio/*,video/*" hidden
+            onChange={e=>{
+              const file=e.currentTarget.files?.[0];
+              if(file)setMediaName(file.name);e.currentTarget.value="";
+            }}/>
         </div>
       </div>
+      <div className="url-ingest">
+        <div className="url-ingest-heading"><Link2 size={16} strokeWidth={1.75}/>
+          <strong>Importar por URL</strong><span className="url-ingest-pill">YouTube</span></div>
+        <p className="engine-info">YouTube: vídeos, lives e links não listados acessíveis.</p>
+        <div className="row url-ingest-row">
+          <input value={videoUrl} onChange={e=>{setVideoUrl(e.currentTarget.value);setUrlNotice(false)}}
+            placeholder="Cole o endereço do vídeo YouTube..." aria-label="Endereço do vídeo YouTube"/>
+          <button type="button" className="secondary" disabled={!videoUrl.trim()}
+            onClick={()=>setUrlNotice(true)}>Analisar link</button>
+        </div>
+        {urlNotice&&<div className="engine-info" role="status">Análise de URL ainda não conectada na edição Web. Nenhum vídeo foi transferido.</div>}
+      </div>
       <div className="field">
-        <label htmlFor="desktop-output">Destino</label>
+        <label htmlFor="desktop-output">Guardar em (opcional — só desta vez)</label>
         <div className="row">
-          <input id="desktop-output" type="text" value="Workspace Web (somente insumos derivados)" disabled readOnly />
-          <button className="secondary" disabled title="Destino Web definido pela conta autenticada">Procurar…</button>
+          <input id="desktop-output" type="text" readOnly placeholder="Vazio = pasta padrão das Definições"/>
+          <button className="secondary" type="button" disabled title="O navegador não seleciona diretórios da máquina para armazenamento no servidor">Escolher...</button>
         </div>
-        <div className="engine-info">O áudio permanece no equipamento do usuário. A VPS recebe somente o conhecimento autorizado.</div>
+        <div className="engine-info">Dica: uma pasta no OneDrive ou Google Drive dá backup automático na nuvem.</div>
       </div>
-      <div className="field">
-        <label htmlFor="desktop-provider">Mecanismo de transcrição</label>
+      <div className="field desktop-engine-field">
+        <label>Motor de transcrição</label>
         <label htmlFor="desktop-provider">Provedor</label>
-        <select id="desktop-provider" disabled value="disabled"><option value="disabled">STT Web não configurado</option></select>
+        <select id="desktop-provider" value={provider}
+          onChange={e=>{setProvider(e.currentTarget.value);setModel(ENGINE_MODELS[e.currentTarget.value][0])}}>
+          {Object.keys(ENGINE_MODELS).map(k=><option key={k} value={k}>{k}</option>)}
+        </select>
         <label htmlFor="desktop-model">Modelo</label>
-        <select id="desktop-model" disabled value="disabled"><option value="disabled">Aguardando integração segura BYOK</option></select>
-        <div className="engine-info">A seleção de modelos só será habilitada com credenciais e processamento transitório autorizados.</div>
+        <select id="desktop-model" value={model} onChange={e=>setModel(e.currentTarget.value)}>
+          {ENGINE_MODELS[provider].map(x=><option key={x}>{x}</option>)}
+        </select>
+        <div className="engine-info">{provider==="AssemblyAI"
+          ?"Melhor fidelidade geral, multilingue (PT/EN), diarização e melhor custo observado. Motor principal."
+          :"Modelo selecionado para visualização. Credenciais e execução Web ainda indisponíveis."}</div>
       </div>
       <div className="row wrap desktop-transcribe-actions">
         <button type="button" disabled title="STT Web ainda não implementado">Transcrever</button>
-        <button type="button" className="secondary" onClick={()=>{setImportOpen(v=>!v);setSaved(false)}} aria-expanded={importOpen}>
+        <button type="button" className="secondary desktop-raw-toggle"
+          onClick={()=>{setImportOpen(v=>!v);setSaved(false)}} aria-expanded={importOpen}>
           <FileText size={14}/> Importar texto RAW
         </button>
       </div>
