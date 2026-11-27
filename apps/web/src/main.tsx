@@ -1,9 +1,9 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import "@fontsource-variable/inter";
 import "./desktop-theme.css";
 import "./web.css";
+import "./workspace-refinement.css";
 import App from "./App";
 
 const query = new QueryClient({ defaultOptions: {

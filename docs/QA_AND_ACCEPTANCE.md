@@ -16,7 +16,11 @@ npm.cmd test
 - [x] Estrutura de login derivada do `LoginGate` Desktop v0.45, com Nord canônico e OAuth desativado de forma explícita, campos de e-mail/senha, mostrar/ocultar e cadastro.
 - [x] Correção de proporções Web em 27/11: cartão 440 × 444 px em desktop e fluido em mobile, tipografia inicialmente de 13–20 px, sem rolagem horizontal nas cinco dimensões testadas (1478, 1366, 768, 390 e 320 px). Teste Playwright `apps/web/qa/login-layout.mjs`.
 - [x] Refinamento tipográfico alinhado ao CSS do Desktop v0.45: Segoe UI Variable Text, base 400, título 600/17 px, botões e rótulos 500, incluindo OAuth e Entrar; testes Playwright de pesos computados e ausência de overflow em 1478, 1366, 390 e 320 px (`apps/web/qa/login-typography.mjs`). Build, 2 testes unitários e 9 etapas E2E aprovados após o ajuste.
-- [ ] Homologação visual final pelo proprietário após verificar a comparação Desktop × Web. **Testes técnicos não equivalem a aceite de UX.** OAuth Google/GitHub segue não operacional no Web.
+- [x] Login aprovado **provisoriamente** pelo proprietário em 27/11, mantendo possibilidade de refinamentos posteriores. OAuth Google/GitHub segue não operacional no Web.
+- [x] Quatro ambientes Web refinados com Segoe UI Variable Text e pesos do Desktop (400 base; 500 ações/rótulos; 600 títulos); camada isolada `workspace-refinement.css` não altera o LoginGate aprovado.
+- [x] O CSS `desktop-theme.css` Web é **byte a byte idêntico** a `apps/desktop/src/App.css` da `main` Desktop, SHA-256 `a39e4427f45417e10b8801359c2bb7e94e529d6d08ede2b513ec687386387f1d` (12 paletas canônicas preservadas).
+- [x] Playwright `apps/web/qa/workspace-style.mjs`: 36 condições de design em Transcrever/Biblioteca/Cadernos/Definições, cores Nord, tema Claro, entrada sem `type` e viewport móvel, com dados sintéticos.
+- [ ] Homologação visual final dos quatro ambientes pelo proprietário após conferir a aplicação local. **Testes técnicos não equivalem a aceite de UX global.**
 - [x] Alembic inicial versionado, aplicado em SQLite sintético isolado e verificado sem drift (`upgrade head` e `check`).
 - [ ] Aplicar a migração PostgreSQL 17 real em ambiente autorizado, com backup, rollback e integração; Docker local estava indisponível.
 - [ ] Bridge Desktop SQLite outbox↔Web API, offline e conflitos S01–S03.
