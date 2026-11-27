@@ -50,7 +50,10 @@ export function AuthGate({ onAuthenticated }: { onAuthenticated: (session: AuthS
     setError(null);
   }
 
-  return <div className="profile-gate web-auth-page">
+  // Login com identidade Nord canônica do Desktop v0.45, independentemente de
+  // preferências antigas salvas neste navegador durante a fundação Web.
+  // Depois de autenticar, os 12 temas do workspace continuam disponíveis.
+  return <div className="profile-gate web-auth-page" data-theme="nord">
     <header className="pg-head web-auth-brand" aria-label="UpexNote">
       <span className="brand-mark"><BrandMark size={29}/></span>
       <Wordmark/>

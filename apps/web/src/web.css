@@ -154,79 +154,89 @@ input[type="range"] { width:100%;accent-color:var(--accent); }
 .web-account div {display:flex;justify-content:space-between;border-bottom:1px solid var(--border);padding:8px 0;gap:10px;}
 .web-account dt {color:var(--text-dim);font-size:var(--fs-sm);}
 .web-account dd {margin:0;text-align:right;overflow-wrap:anywhere;}
-/* Login Web: replica a composição e as classes canônicas do Desktop v0.45.0.
-   As cores são consumidas dos mesmos tokens (Nord é a aparência inicial). */
+/* Login Web: composição fiel ao Desktop v0.45, ajustada à escala de navegador.
+   Guardrails: cartão estreito, tipografia discreta, foco visível, sem rolagem em 900px. */
 .web-auth-page.profile-gate {
   min-height:100vh; min-height:100dvh; height:auto; width:100%;
-  background:var(--bg); padding:28px 16px; gap:18px;
+  background:var(--bg); padding:24px 16px; gap:14px;
 }
-.web-auth-brand.pg-head { gap:10px; }
-.web-auth-brand .wordmark { font-size:26px; font-weight:700; }
+.web-auth-brand.pg-head { gap:8px; }
+.web-auth-brand .wordmark { font-size:24px; font-weight:700; }
 .web-auth-brand .brand-mark { display:inline-flex; color:var(--accent); }
 .web-auth-card.login-card {
-  width:min(526px,94vw); max-width:100%; padding:32px 31px 26px;
-  gap:4px; background:var(--panel); border:1px solid var(--border);
+  box-sizing:border-box;
+  width:min(440px, calc(100vw - 40px)); max-width:100%;
+  padding:25px 26px 21px; gap:3px;
+  background:var(--panel); border:1px solid var(--border);
   border-radius:var(--radius-card); box-shadow:var(--shadow);
 }
 .web-auth-card.login-card .pg-title {
-  margin:0 0 14px; font-size:23px; letter-spacing:-.015em; font-weight:650;
-  line-height:1.35; color:var(--text);
+  margin:0 0 13px; font-size:20px; letter-spacing:-.015em; font-weight:650;
+  line-height:1.3; color:var(--text);
 }
-.web-auth-socials { display:flex; flex-direction:column; gap:13px; }
+.web-auth-socials { display:flex; flex-direction:column; gap:10px; }
 .web-auth-card .social-btn {
-  width:100%; min-height:38px; margin:0; padding:8px 12px;
-  font-size:16px; line-height:1.2; font-weight:600;
+  width:100%; min-height:35px; margin:0; padding:7px 11px;
+  font-size:14px; line-height:1.2; font-weight:600;
   background:transparent; color:var(--text); border:1px solid var(--border);
   border-radius:var(--radius-ctl);
 }
-.web-auth-card .social-btn:disabled {opacity:1; color:var(--text); cursor:not-allowed;}
-.web-auth-card .social-btn:disabled:hover {border-color:var(--border);background:transparent;}
-.web-auth-card .login-divider { margin:20px 0 18px; font-size:var(--fs-sm); gap:13px; }
+.web-auth-card .social-btn svg { width:17px; height:17px; }
+.web-auth-card .social-btn:disabled { opacity:.84; color:var(--text); cursor:not-allowed; }
+.web-auth-card .social-btn:disabled:hover { border-color:var(--border); background:transparent; }
+.web-auth-card .login-divider { margin:14px 0 15px; font-size:var(--fs-sm); gap:12px; }
 .web-auth-form { display:flex; flex-direction:column; gap:0; }
-.web-auth-form .web-auth-field {margin:0 0 19px;}
+.web-auth-form .web-auth-field { margin:0 0 13px; }
 .web-auth-form .web-auth-field label {
-  display:block; margin-bottom:10px; font-size:15px; font-weight:600; color:var(--text-dim);
+  display:block; margin-bottom:7px; font-size:13px; font-weight:600;
+  color:var(--text-dim);
 }
 .web-auth-form .web-auth-field input {
-  display:block; width:100%; height:39px; padding:8px 12px;
-  font-family:inherit; font-size:15px; line-height:1.35; font-weight:400;
+  display:block; width:100%; height:35px; padding:7px 11px;
+  font-family:inherit; font-size:14px; line-height:1.3; font-weight:400;
   background:var(--panel-2); color:var(--text);
   border:1px solid var(--border); border-radius:var(--radius-ctl);
   box-sizing:border-box;
 }
 .web-auth-form .web-auth-field input:focus {
-  border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft);
+  border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft);
 }
 .web-auth-secret.secret-input { position:relative; width:100%; }
-.web-auth-secret.secret-input input { padding-right:46px; }
+.web-auth-secret.secret-input input { padding-right:44px; }
 .web-auth-secret .secret-toggle {
-  position:absolute; right:9px; top:50%; transform:translateY(-50%);
+  position:absolute; right:7px; top:50%; transform:translateY(-50%);
   display:flex; justify-content:center; align-items:center;
-  width:31px; height:31px; padding:0; color:var(--text-dim);
-  background:transparent;border:0;border-radius:6px;
+  width:30px; height:30px; padding:0; color:var(--text-dim);
+  background:transparent; border:0; border-radius:6px;
 }
 .web-auth-secret .secret-toggle:hover { color:var(--text); background:var(--accent-soft); }
 .web-auth-form .web-auth-submit.login-primary {
-  width:100%; min-height:39px; border:1px solid var(--accent);
-  background:var(--accent); color:var(--on-accent); padding:8px 15px;
-  font-size:16px; font-weight:650; border-radius:var(--radius-ctl);
+  width:100%; min-height:36px; border:1px solid var(--accent);
+  background:var(--accent); color:var(--on-accent); padding:7px 13px;
+  font-size:14px; font-weight:650; border-radius:var(--radius-ctl);
 }
 .web-auth-form .web-auth-submit:hover:not(:disabled) {
   background:var(--accent-strong); border-color:var(--accent-strong);
 }
-.web-auth-card .login-links { margin-top:13px; }
-.web-auth-card .link-btn {font-size:15px; color:var(--text-dim);padding:6px 9px;}
-.web-auth-card .link-btn:hover {color:var(--accent);}
+.web-auth-card .login-links { margin-top:9px; }
+.web-auth-card .link-btn { font-size:13px; color:var(--text-dim); padding:5px 9px; }
+.web-auth-card .link-btn:hover { color:var(--accent); }
 .web-auth-page .login-value-message {
-  width:min(530px,94vw); margin:6px 0 0; color:var(--text-dim);
-  font-size:13px; font-weight:500; line-height:1.25;
-  white-space:pre-line; text-align:center;
+  width:min(440px,calc(100vw - 40px)); margin:4px 0 0;
+  color:var(--text-dim); font-size:11px; font-weight:500;
+  line-height:1.3; white-space:pre-line; text-align:center;
 }
 @media(max-width:540px) {
-  .web-auth-card.login-card {padding:25px 20px 22px;}
-  .web-auth-brand .wordmark {font-size:23px;}
-  .web-auth-card .social-btn {font-size:14px;}
-  .web-auth-page.profile-gate {gap:16px; padding:22px 10px;}
+  .web-auth-card.login-card { padding:22px 20px 19px; }
+  .web-auth-brand .wordmark { font-size:22px; }
+  .web-auth-card .social-btn { font-size:13px; }
+  .web-auth-page.profile-gate { gap:14px; padding:18px 10px; }
+}
+@media(max-height:690px) {
+  .web-auth-page.profile-gate { padding-block:15px; gap:11px; }
+  .web-auth-card.login-card { padding-block:19px 17px; }
+  .web-auth-card .login-divider { margin-block:10px; }
+  .web-auth-form .web-auth-field { margin-bottom:10px; }
 }
 @media(max-width:1100px){.web-notebook-layout {grid-template-columns:minmax(170px,210px) minmax(160px,210px) minmax(260px,1fr);}}
 @media(max-width:920px){.web-two-cols,.web-settings-grid,.web-detail-split {grid-template-columns:1fr;}
