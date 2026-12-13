@@ -26,3 +26,12 @@
 3. Registrar `upexnote.upexflow.com` como domínio HTTPS adicional no **serviço existente** (porta interna 8000). Não editar Traefik manualmente.
 4. Selecionar branch da API de staging no EasyPanel, preservar a referência de rollback da imagem anterior, efetuar deploy controlado e verificar `api.upexflow.com/health` e isolamento 401/404/200 entre hosts.
 5. Provisionar usuário QA isolado e somente então autorizar orçamentos/consentimentos de AssemblyAI/OpenAI; retomar IMP-01 no Work, sem reiniciar QA.
+
+## Atualização de revalidação — continuação Product 05 (13/12, noite)
+- DNS autoritativo segue `72.61.2.64`; administração `https://api.upexflow.com/health` HTTP 200 e `/v1` HTTP 200.
+- Staging `https://upexnote.upexflow.com/` retorna HTTP 404: ainda sem roteamento EasyPanel. Não liberar ao Work.
+- Testes repetidos: API central `16 passed`, SaaS API `22 passed`, Web Vitest `2 passed`; `npm run build` bem-sucedido.
+- E2E local `qa/e2e-mvp-core.mjs`: `MVP_BROWSER_QA_PASS` (persistência na API local, consentimento e provedores IA mockados). Isso não substitui Work E2E com IA real.
+- Paridade visual `qa/e2e-visual-parity.mjs`: 20 estados PASS, `PAGE_ERRORS 0`.
+- A configuração de credenciais por ferramenta remota permanece bloqueada. **Não contornar o bloqueio**, não aplicar staging antes de possuir senha dedicada segura; não copiar senha administrativa `postgres` para o SaaS.
+- Próximo passo assistido: proprietário define credencial exclusiva de `upexnote_saas_app` por mecanismo seguro (ex. console PostgreSQL nativo), não divulga senha no chat; a credencial deve ser colocada diretamente na configuração segura do serviço. Após credenciais e autorização do canal seguro, configurar SaaS + host no EasyPanel em implantação protegida, com rollback e smoke tests.
