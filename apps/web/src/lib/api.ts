@@ -36,7 +36,7 @@ export class ApiError extends Error {
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
-  if (init.body) headers.set("Content-Type", "application/json");
+  if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", init.body instanceof Blob ? (init.body.type || "application/octet-stream") : "application/json");
   if (init.method && init.method !== "GET" && csrf && path !== "/auth/login" && path !== "/auth/register") {
     headers.set("X-CSRF-Token", csrf);
   }
@@ -82,6 +82,13 @@ export const webApi = {
   remove: (ws: string, entity: Entity) =>
     request<Entity>(`/workspaces/${ws}/entities/${entity.id}`, { method: "DELETE",
       body: JSON.stringify({ base_revision: entity.revision, operation_id: crypto.randomUUID() }) }),
+  processingCapabilities: (ws: string) => request<{openai_ready:boolean;media_proxy_enabled:boolean;cost_notice:string;transcription_models:string[];summary_models:string[];max_media_bytes:number;max_summary_chars:number}>(`/workspaces/${encodeURIComponent(ws)}/processing/capabilities`),
+  transcribe: (ws: string, file: File, model: string) => request<Entity>(`/workspaces/${encodeURIComponent(ws)}/processing/transcribe?model=${encodeURIComponent(model)}`, {
+    method:"POST",body:file,headers:{"X-File-Name":encodeURIComponent(file.name),"X-Consent-Cloud":"yes","X-Operation-Id":crypto.randomUUID()}
+  }),
+  generatePreview: (ws: string, rawId: string, cleanId: string | null, profile: string, model: string) => request<Entity>(`/workspaces/${encodeURIComponent(ws)}/processing/preview`,{
+    method:"POST",body:JSON.stringify({raw_id:rawId,clean_id:cleanId,profile,model,operation_id:crypto.randomUUID(),confirm_cloud:true})
+  }),
   changes: (ws: string, after: number, limit = 100) =>
     request<Delta>(`/workspaces/${ws}/changes?after=${after}&limit=${limit}`),
 };

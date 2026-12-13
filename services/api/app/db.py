@@ -10,12 +10,15 @@ from sqlalchemy.pool import StaticPool
 class Base(DeclarativeBase):
     pass
 
-def engine_for(url: str) -> Engine:
+def engine_for(url: str, *, use_saas_schema: bool = True) -> Engine:
     kwargs = {"pool_pre_ping": True}
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False}
         if url == "sqlite+pysqlite:///:memory:":
             kwargs["poolclass"] = StaticPool
+    if use_saas_schema and url.startswith("postgresql+psycopg://"):
+        # Fail closed: runtime SQL can only resolve Web tables in the dedicated schema.
+        kwargs["connect_args"] = {"options": "-csearch_path=upexnote_saas"}
     return create_engine(url, **kwargs)
 
 def session_factory(engine: Engine) -> sessionmaker[Session]:

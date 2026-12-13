@@ -1,5 +1,5 @@
 import { type ChangeEvent, type FormEvent, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, FileText, FolderOpen, Link2 } from "lucide-react";
 import { ErrorNotice } from "../components/Feedback";
 import { webApi } from "../lib/api";
@@ -9,18 +9,22 @@ const ENGINE_MODELS:Record<string,string[]>={
   OpenAI:["gpt-4o-transcribe","whisper-1"],
   Deepgram:["Nova-3","Nova-2"],
 };
-/** Espelho visual do painel Transcrever da v0.45.
- * Sem upload de áudio/vídeo e sem execução de STT no Web.
- * Importar texto RAW é a única ação que persiste conteúdo na API.
+/** Painel derivado da UI Desktop v0.45. A transcrição de mídia é permitida
+ * apenas em desenvolvimento com consentimento e provedor configurado; em
+ * produção fica bloqueada enquanto a política de transporte não for atendida.
+ * RAW importado ou transcrito permanece na Biblioteca, sem arquivo original.
  */
 export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:string;onLibrary:()=>void}){
   const client=useQueryClient();
   const mediaPicker=useRef<HTMLInputElement>(null);
   const [mediaName,setMediaName]=useState("");
+  const [mediaFile,setMediaFile]=useState<File|null>(null);
+  const [cloudConsent,setCloudConsent]=useState(false);
+  const processing=useQuery({queryKey:["processing-capabilities",accountId,ws],queryFn:()=>webApi.processingCapabilities(ws)});
   const [videoUrl,setVideoUrl]=useState("");
   const [urlNotice,setUrlNotice]=useState(false);
-  const [provider,setProvider]=useState("AssemblyAI");
-  const [model,setModel]=useState(ENGINE_MODELS.AssemblyAI[0]);
+  const [provider,setProvider]=useState("OpenAI");
+  const [model,setModel]=useState("gpt-4o-transcribe");
   const [importOpen,setImportOpen]=useState(false);
   const [fileName,setFileName]=useState("");
   const [title,setTitle]=useState("");
@@ -42,6 +46,15 @@ export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:str
     setFileName(file.name);setText(rawText);setImportOpen(true);setSaved(false);
     event.currentTarget.value="";
   }
+  async function submitMedia(){
+    if(!mediaFile||!cloudConsent||busy)return;
+    setBusy(true);setError(null);setSaved(false);
+    try{
+      await webApi.transcribe(ws,mediaFile,model);
+      await client.invalidateQueries({queryKey:["entities",accountId,ws]});
+      setSaved(true);setMediaFile(null);setMediaName("");setCloudConsent(false);
+    }catch(e){setError(e)}finally{setBusy(false)}
+  }
   async function save(event:FormEvent){
     event.preventDefault();
     if(busy||!title.trim()||!text.trim())return;
@@ -60,13 +73,13 @@ export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:str
       <div className="field">
         <label htmlFor="desktop-media-file">Vídeo ou áudio</label>
         <div className="row">
-          <input id="desktop-media-file" value={mediaName} onChange={e=>setMediaName(e.currentTarget.value)}
+          <input id="desktop-media-file" readOnly value={mediaName}
             placeholder="Escolhe um ficheiro ou cola aqui o caminho..." aria-label="Vídeo ou áudio"/>
           <button type="button" className="secondary" onClick={()=>mediaPicker.current?.click()}>Escolher...</button>
           <input ref={mediaPicker} type="file" accept="audio/*,video/*" hidden
             onChange={e=>{
               const file=e.currentTarget.files?.[0];
-              if(file)setMediaName(file.name);e.currentTarget.value="";
+              if(file){setMediaName(file.name);setMediaFile(file);setSaved(false);setCloudConsent(false)}e.currentTarget.value="";
             }}/>
         </div>
       </div>
@@ -88,32 +101,34 @@ export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:str
           <input id="desktop-output" type="text" readOnly placeholder="Vazio = pasta padrão das Definições"/>
           <button className="secondary" type="button" disabled title="O navegador não seleciona diretórios da máquina para armazenamento no servidor">Escolher...</button>
         </div>
-        <div className="engine-info">Dica: uma pasta no OneDrive ou Google Drive dá backup automático na nuvem.</div>
+        <div className="engine-info">No Web, a escolha de pasta local é exclusiva do Desktop. O SaaS preserva apenas os textos e notas autorizados.</div>
       </div>
       <div className="field desktop-engine-field">
         <label>Motor de transcrição</label>
         <label htmlFor="desktop-provider">Provedor</label>
         <select id="desktop-provider" value={provider}
           onChange={e=>{setProvider(e.currentTarget.value);setModel(ENGINE_MODELS[e.currentTarget.value][0])}}>
-          {Object.keys(ENGINE_MODELS).map(k=><option key={k} value={k}>{k}</option>)}
+          {Object.keys(ENGINE_MODELS).map(k=><option key={k} value={k} disabled={k!=="OpenAI"}>{k}{k!=="OpenAI"?" — integração pendente":""}</option>)}
         </select>
         <label htmlFor="desktop-model">Modelo</label>
         <select id="desktop-model" value={model} onChange={e=>setModel(e.currentTarget.value)}>
           {ENGINE_MODELS[provider].map(x=><option key={x}>{x}</option>)}
         </select>
-        <div className="engine-info">{provider==="AssemblyAI"
-          ?"Melhor fidelidade geral, multilingue (PT/EN), diarização e melhor custo observado. Motor principal."
-          :"Modelo selecionado para visualização. Credenciais e execução Web ainda indisponíveis."}</div>
+        <div className="engine-info">{processing.data?.openai_ready
+          ?(processing.data?.media_proxy_enabled?"Transcrição habilitada apenas neste ambiente local de desenvolvimento e mediante consentimento.":"Transcrição de mídia bloqueada no SaaS de produção até aprovação de transporte que não transite a VPS.")
+          :"Transcrição indisponível: configure OPENAI_API_KEY no backend; nenhum arquivo será enviado."}</div>
       </div>
+      <div className="engine-info">{processing.data?.cost_notice??"Consulte o custo informado pelo provedor antes de enviar dados."}</div>
+      {mediaFile&&<label className="engine-info"><input type="checkbox" checked={cloudConsent} onChange={e=>setCloudConsent(e.target.checked)}/> Autorizo o envio deste arquivo ao OpenAI para transcrição (operação externa sujeita a cobrança e à política do provedor). A mídia não será armazenada no servidor UpexFlow. Limite: 12 MB.</label>}
       <div className="row wrap desktop-transcribe-actions">
-        <button type="button" disabled title="STT Web ainda não implementado">Transcrever</button>
+        <button type="button" onClick={()=>void submitMedia()} disabled={busy||!mediaFile||!cloudConsent||provider!=="OpenAI"||!processing.data?.openai_ready||!processing.data?.media_proxy_enabled||mediaFile.size>12*1024*1024}>{busy?"Transcrevendo…":"Transcrever"}</button>
         <button type="button" className="secondary desktop-raw-toggle"
           onClick={()=>{setImportOpen(v=>!v);setSaved(false)}} aria-expanded={importOpen}>
           <FileText size={14}/> Importar texto RAW
         </button>
       </div>
       {saved&&<div className="web-success" role="status">
-        <CheckCircle2 size={15}/> Texto RAW salvo sem alterações.
+        <CheckCircle2 size={15}/> Transcrição RAW salva na Biblioteca.
         <button className="secondary" onClick={onLibrary}>Abrir Biblioteca</button>
       </div>}
       {importOpen&&<form className="desktop-text-import" onSubmit={e=>void save(e)}>

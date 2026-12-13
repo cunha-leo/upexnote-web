@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from .db import Base, engine_for, require_database_url, session_factory
 from .models import AuthSession, Change, Entity, Membership, User, Workspace
+from . import processing
 
 COOKIE = "upexnote_web_session"
 SESSION_SECONDS = 12 * 3600
@@ -85,6 +86,15 @@ class EntityDelete(BaseModel):
     operation_id: uuid.UUID
     base_revision: int = Field(ge=1)
 
+class GeneratePreviewIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    raw_id: uuid.UUID
+    clean_id: uuid.UUID | None = None
+    operation_id: uuid.UUID
+    profile: str = "Resumido"
+    model: str = "gpt-4.1-mini"
+    confirm_cloud: bool = False
+
 def normalize_email(value: str) -> str:
     email = value.strip().lower()
     if len(email) > 254 or len(email) < 5 or "@" not in email or " " in email:
@@ -121,9 +131,12 @@ def decode_cursor(cursor: str) -> tuple[int, str]:
     except Exception as exc:
         raise HTTPException(422, "Cursor de paginação inválido") from exc
 
-def create_app(database_url: str | None = None, session_secret: str | None = None) -> FastAPI:
-    environment = os.environ.get("APP_ENV", "development")
+def create_app(database_url: str | None = None, session_secret: str | None = None,
+               *, environment_override: str | None = None) -> FastAPI:
+    environment = environment_override or os.environ.get("APP_ENV", "development")
     url = database_url or require_database_url()
+    if environment == "production" and not url.startswith("postgresql+psycopg://"):
+        raise RuntimeError("SaaS em produção exige PostgreSQL em schema isolado")
     secret = session_secret or os.environ.get("SESSION_SECRET", "")
     if len(secret) < 32:
         raise RuntimeError("SESSION_SECRET precisa de pelo menos 32 caracteres")
@@ -215,6 +228,116 @@ def create_app(database_url: str | None = None, session_secret: str | None = Non
         db.add(Change(workspace_id=e.workspace_id, entity_id=e.id, operation_id=op_id,
                       operation=operation, revision=e.revision, created_ms=milliseconds(),
                       snapshot=serialize_entity(e)))
+
+    @app.get("/api/v1/workspaces/{workspace_id}/processing/capabilities")
+    def processing_capabilities(workspace_id: str,
+                                auth: tuple[User, AuthSession] = Depends(credentials),
+                                db: Session = Depends(get_db)):
+        authorize(db, workspace_id, auth[0])
+        return {"openai_ready": processing.configured(),
+                "media_proxy_enabled": environment != "production",
+                "cost_notice": processing.cost_notice() or "Tarifa não configurada: operações pagas indisponíveis.",
+                "transcription_models": sorted(processing.STT_MODELS),
+                "summary_models": sorted(processing.SUMMARY_MODELS),
+                "max_media_bytes": processing.MAX_MEDIA_BYTES,
+                "max_summary_chars": 65_000}
+
+    @app.post("/api/v1/workspaces/{workspace_id}/processing/transcribe", status_code=201)
+    async def process_transcription(
+        workspace_id: str, request: Request, model: str = "gpt-4o-transcribe",
+        x_file_name: str | None = Header(default=None),
+        x_consent_cloud: str | None = Header(default=None),
+        x_operation_id: str | None = Header(default=None),
+        auth: tuple[User, AuthSession] = Depends(require_csrf),
+        db: Session = Depends(get_db),
+    ):
+        from urllib.parse import unquote
+        authorize(db, workspace_id, auth[0])
+        # Original WAV/MP4 must NOT transit the UpexFlow VPS by default.
+        # Direct-to-provider or other privacy-compliant transfer is not yet authorized.
+        if environment == "production":
+            raise HTTPException(403, "Transcrição de mídia bloqueada até definição de transporte compatível com a política local-first.")
+        if x_consent_cloud != "yes":
+            raise HTTPException(422, "Confirme o envio deste arquivo ao provedor de transcrição.")
+        if request.headers.get("transfer-encoding", "").lower() == "chunked" and not request.headers.get("content-length"):
+            raise HTTPException(411, "Envie arquivo com tamanho declarado para aplicar limite de mídia.")
+        if not x_operation_id:
+            raise HTTPException(422, "Identificador de operação obrigatório.")
+        try:
+            op = str(uuid.UUID(x_operation_id))
+        except ValueError as exc:
+            raise HTTPException(422, "Identificador de operação inválido.") from exc
+        prior = prior_change(db, workspace_id, op)
+        if prior:
+            return prior.snapshot
+        content_length = request.headers.get("content-length")
+        if content_length and content_length.isdecimal() and int(content_length) > processing.MAX_MEDIA_BYTES:
+            raise HTTPException(413, "Arquivo acima de 12 MB.")
+        filename = unquote(x_file_name or "")
+        mime = request.headers.get("content-type", "")
+        if model not in processing.STT_MODELS:
+            raise HTTPException(422, "Motor de transcrição não habilitado.")
+        if not processing.configured():
+            raise HTTPException(503, "Configure o provedor no servidor antes de transcrever.")
+        content = await request.body()
+        processing.check_media(filename, mime, content)
+        text_result = await processing.transcribe_audio(filename, mime, content, model)
+        stamp = milliseconds()
+        entity = Entity(
+            id=uid(), workspace_id=workspace_id, kind="transcript.raw",
+            title=filename.rsplit(".", 1)[0][:260], body=text_result,
+            source_id=None, parent_id=None, revision=1, created_ms=stamp,
+            updated_ms=stamp, attributes={"origin": "web_cloud_stt", "provider": "OpenAI",
+                                           "engine": model, "media_persisted": False},
+        )
+        db.add(entity)
+        db.flush()
+        change(db, entity, "create", op)
+        db.commit()
+        return serialize_entity(entity)
+
+    @app.post("/api/v1/workspaces/{workspace_id}/processing/preview", status_code=201)
+    async def process_preview(
+        workspace_id: str, body: GeneratePreviewIn,
+        auth: tuple[User, AuthSession] = Depends(require_csrf),
+        db: Session = Depends(get_db),
+    ):
+        authorize(db, workspace_id, auth[0])
+        if not body.confirm_cloud:
+            raise HTTPException(422, "Confirme o envio do texto ao provedor de resumo.")
+        if body.profile not in processing.PROFILES or body.model not in processing.SUMMARY_MODELS:
+            raise HTTPException(422, "Modelo ou perfil de resumo indisponível.")
+        op = str(body.operation_id)
+        prior = prior_change(db, workspace_id, op)
+        if prior:
+            return prior.snapshot
+        raw = entity_for(db, workspace_id, str(body.raw_id))
+        if raw.deleted_ms is not None or raw.kind != "transcript.raw":
+            raise HTTPException(422, "Origem RAW inválida.")
+        source = raw
+        if body.clean_id is not None:
+            clean = entity_for(db, workspace_id, str(body.clean_id))
+            if clean.deleted_ms is not None or clean.kind != "transcript.clean" or clean.source_id != raw.id:
+                raise HTTPException(422, "CLEAN não pertence à transcrição.")
+            source = clean
+        if not processing.configured():
+            raise HTTPException(503, "Configure o motor e seu aviso de custo antes de gerar resumo.")
+        summary = await processing.summarize_text(source.body, body.profile, body.model)
+        stamp = milliseconds()
+        document = Entity(
+            id=uid(), workspace_id=workspace_id, kind="document.preview",
+            title=(raw.title + " — Resumo")[:260], body=summary,
+            source_id=raw.id, parent_id=None, revision=1,
+            created_ms=stamp, updated_ms=stamp,
+            attributes={"origin": "web_cloud_summary", "provider": "OpenAI",
+                        "engine": body.model, "profile": body.profile,
+                        "source_text_id": source.id},
+        )
+        db.add(document)
+        db.flush()
+        change(db, document, "create", op)
+        db.commit()
+        return serialize_entity(document)
 
     @app.get("/api/v1/health")
     def health() -> dict:
@@ -335,11 +458,21 @@ def create_app(database_url: str | None = None, session_secret: str | None = Non
             raise HTTPException(422, "CLEAN requer origem RAW")
         if body.kind == "document.preview" and not body.source_id:
             raise HTTPException(422, "Prévia requer origem")
-        for link in [body.source_id, body.parent_id]:
-            if link:
-                parent = entity_for(db, workspace_id, str(link))
-                if parent.deleted_ms is not None:
-                    raise HTTPException(422, "Origem ou pai removido")
+        source = entity_for(db, workspace_id, str(body.source_id)) if body.source_id else None
+        parent = entity_for(db, workspace_id, str(body.parent_id)) if body.parent_id else None
+        if (source and source.deleted_ms is not None) or (parent and parent.deleted_ms is not None):
+            raise HTTPException(422, "Origem ou pai removido")
+        if body.kind == "transcript.clean" and (source is None or source.kind != "transcript.raw"):
+            raise HTTPException(422, "CLEAN só pode derivar de RAW")
+        if body.kind == "document.preview" and (source is None or source.kind not in {"transcript.raw", "transcript.clean"}):
+            raise HTTPException(422, "Prévia requer transcrição de origem")
+        if body.kind == "notebook.note" and source and source.kind != "document.preview":
+            raise HTTPException(422, "Nota deve referenciar uma prévia estruturada")
+        if body.kind in {"notebook.note", "notebook.collection"} and parent and parent.kind != "notebook.collection":
+            raise HTTPException(422, "O destino da nota deve ser um Caderno")
+        if body.kind in {"notebook.annotation", "notebook.reference", "notebook.glossary"}:
+            if source is None or source.kind != "notebook.note":
+                raise HTTPException(422, "Elemento de estudo exige nota de origem")
         op = str(body.operation_id)
         past = prior_change(db, workspace_id, op)
         if past:
@@ -422,7 +555,7 @@ def create_app(database_url: str | None = None, session_secret: str | None = Non
 
 # Import only when the server is explicitly started with configured environment.
 # Tests construct their own app with isolated database and secret.
-if os.getenv("DATABASE_URL") and os.getenv("SESSION_SECRET"):
+if __package__ == "app" and os.getenv("DATABASE_URL") and os.getenv("SESSION_SECRET"):
     app = create_app()
 else:
     app = FastAPI(title="UpexNote Web API — configuração local pendente")

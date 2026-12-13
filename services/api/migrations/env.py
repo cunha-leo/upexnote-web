@@ -22,7 +22,9 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 def run_migrations_online() -> None:
-    engine = engine_for(url)
+    # Migration DDL targets public in the immutable initial revision; later
+    # revision moves the Web tables into upexnote_saas explicitly.
+    engine = engine_for(url, use_saas_schema=False)
     with engine.connect() as connection:
         context.configure(connection=connection, target_metadata=target_metadata, compare_type=True)
         with context.begin_transaction():

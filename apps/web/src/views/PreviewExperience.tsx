@@ -1,8 +1,9 @@
 import { type ReactNode, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle, ArrowLeft, BookOpen, ChevronRight, CircleHelp, Clock3,
-  Copy, FileText, Hash, Plus, Quote, Save, Sparkles, Target
+  Copy, FileText, Hash, Plus, Quote, Save, Target
 } from "lucide-react";
 import { type Entity, formatDate, webApi } from "../lib/api";
 
@@ -34,26 +35,34 @@ function illustrativeBlocks(body:string):Block[]{
 }
 function realBlocks(doc:VisualDocument):Block[]{
   if(doc.example)return illustrativeBlocks(doc.body);
-  const lines=doc.body.split(/\n+/).map(x=>x.trim()).filter(Boolean);
+  const lines=doc.body.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
   if(!lines.length)return [{heading:"Documento",tag:"SECÇÃO",icon:<FileText size={17}/>,text:"Documento sem corpo textual."}];
-  return lines.slice(0,60).map((line,i)=>{
-    const isHeading=/^(#{1,3}\s|[A-ZÁÉÍÓÚÇ ]{7,}:$)/.test(line);
-    return {heading:isHeading?line.replace(/^#+\s*/,""):(i===0?"Conteúdo estruturado":`Secção ${i+1}`),
-      tag:isHeading?"TÓPICO":"SECÇÃO",icon:<FileText size={17}/>,text:isHeading?"":line};
-  });
-}
-function makeDocument(raw:Entity):VisualDocument{
-  return {id:"visual-demo",title:raw.title.replace(/\.[^.]+$/,""),
-    body:raw.body,created_ms:Date.now(),provider:"DeepSeek",profile:"Detalhado",
-    example:true,sourceTitle:raw.title};
+  // A title and its paragraphs form ONE block. Do not render headings and
+  // content as disjoint synthetic "Secção 2/4/6" cards.
+  const blocks:Block[]=[];
+  let current:Block|null=null;
+  for(const line of lines){
+    const heading=/^#{1,4}\s+(.+)$/.exec(line);
+    if(heading){
+      if(current)blocks.push(current);
+      current={heading:heading[1].trim(),tag:"TÓPICO",icon:<FileText size={17}/>,text:""};
+    }else if(current){
+      current.text+=(current.text?"\n":"")+line.replace(/^[-*]\s+/,"• ");
+    }else{
+      current={heading:"Conteúdo estruturado",tag:"SECÇÃO",icon:<FileText size={17}/>,text:line};
+    }
+    if(blocks.length>=59)break;
+  }
+  if(current)blocks.push(current);
+  return blocks;
 }
 function adaptDocument(doc:Entity,raw:Entity):VisualDocument{
   return {id:doc.id,title:doc.title,body:doc.body,
-    created_ms:doc.created_ms,provider:String(doc.attributes.engine??"Motor não informado"),
+    created_ms:doc.created_ms,provider:String(doc.attributes.provider??"Provedor não informado")+" · "+String(doc.attributes.engine??"Modelo não informado"),
     profile:String(doc.attributes.profile??"Estruturado"),example:false,sourceTitle:raw.title};
 }
 
-export function DocumentReader({doc,ws,accountId,onBack}:{
+export function DocumentReader({doc,ws,accountId,onBack,onNotebook}:{
   doc:VisualDocument;ws:string;accountId:string;onBack:()=>void;onNotebook:()=>void
 }){
   const [showModal,setShowModal]=useState(false);
@@ -61,6 +70,26 @@ export function DocumentReader({doc,ws,accountId,onBack}:{
   const [newTitle,setNewTitle]=useState("");
   const [selected,setSelected]=useState("");
   const [modalMessage,setModalMessage]=useState("");
+  const [saving,setSaving]=useState(false);
+  const qc=useQueryClient();
+  async function saveToNotebook(){
+    if(doc.example||saving)return;
+    if(!selected&&!newTitle.trim()) {setModalMessage("Escolha ou crie um Caderno.");return}
+    setSaving(true);setModalMessage("");
+    try{
+      let destination=selected;
+      if(createNew&&newTitle.trim()){
+        const created=await webApi.create(ws,{kind:"notebook.collection",title:newTitle.trim(),body:"",attributes:{kind:"notebook"}});
+        destination=created.id;
+      }
+      if(!destination) {setModalMessage("Escolha um Caderno válido.");return}
+      await webApi.create(ws,{kind:"notebook.note",title:doc.title,body:doc.body,parent_id:destination,
+        source_id:doc.id,attributes:{origin:"web_preview_to_notebook"}});
+      await qc.invalidateQueries({queryKey:["entities",accountId,ws]});
+      setShowModal(false);onNotebook();
+    }catch(e){setModalMessage(e instanceof Error?e.message:"Não foi possível salvar a nota.")}
+    finally{setSaving(false)}
+  }
   const colQuery=useQuery({queryKey:["entities",accountId,ws,"notebook.collection","preview-modal"],
     queryFn:()=>webApi.list(ws,{kind:"notebook.collection",limit:50}),enabled:showModal});
   const collections=colQuery.data?.items??[];
@@ -129,41 +158,42 @@ export function DocumentReader({doc,ws,accountId,onBack}:{
           </div>}
         {modalMessage&&<div className="engine-info" role="status">{modalMessage}</div>}
         <div className="desktop-modal-actions">
-          <button onClick={()=>setModalMessage("Fluxo demonstrativo: salvar uma prévia no Caderno ainda não está integrado nesta versão Web.")}>
-            Guardar
+          <button disabled={saving||doc.example} onClick={()=>void saveToNotebook()}>
+            {saving?"Guardando…":"Guardar"}
           </button>
           <button className="secondary" onClick={()=>{setShowModal(false);setModalMessage("")}}>Cancelar</button>
         </div>
-        <p className="desktop-modal-caption">Protótipo visual. Nenhuma nota foi gravada.</p>
+        <p className="desktop-modal-caption">A nota é gravada no Caderno escolhido, com referência ao resumo de origem.</p>
       </section>
     </div>}
   </div>;
 }
 
-export function PreviewExperience({raw,documents,onRead}:{
-  raw:Entity;documents:Entity[];onRead:(doc:VisualDocument)=>void
+export function PreviewExperience({raw,cleanId,documents,ws,accountId,onRead}:{
+  raw:Entity;cleanId:string|null;documents:Entity[];ws:string;accountId:string;onRead:(doc:VisualDocument)=>void
 }){
   const [composer,setComposer]=useState(false);
-  const [provider,setProvider]=useState("DeepSeek");
-  const [model,setModel]=useState("DeepSeek Flash (API verificada)");
+  const [provider,setProvider]=useState("OpenAI");
+  const [model,setModel]=useState("gpt-4.1-mini");
+  const [cloudConsent,setCloudConsent]=useState(false);
+  const [error,setError]=useState("");
+  const qc=useQueryClient();
+  const processing=useQuery({queryKey:["processing-capabilities",accountId,ws],queryFn:()=>webApi.processingCapabilities(ws)});
   const [profile,setProfile]=useState("Detalhado");
   const [generating,setGenerating]=useState(false);
   const [status,setStatus]=useState("");
-  const [demoDoc,setDemoDoc]=useState<VisualDocument|null>(null);
-  const models:Record<string,string[]>={
-    "DeepSeek":["DeepSeek Flash (API verificada)","DeepSeek Chat"],
-    "OpenAI":["GPT-4o","GPT-4.1"],
-    "Gemini":["Gemini Flash","Gemini Pro"],
-  };
-  function runDemo(){
-    if(generating)return;
-    setGenerating(true);setStatus("A compor prévia de demonstração visual...");
-    window.setTimeout(()=>{
-      const doc=makeDocument(raw);setDemoDoc(doc);
-      setGenerating(false);setComposer(false);
-      setStatus("Exemplo visual concluído. Nenhuma API de IA foi acionada.");
-      onRead(doc);
-    },700);
+  const models:Record<string,string[]>={"OpenAI":["gpt-4.1-mini"]};
+  async function runGeneration(){
+    if(generating||!cloudConsent||!processing.data?.openai_ready)return;
+    setGenerating(true);setStatus("Gerando resumo real a partir da transcrição…");setError("");
+    try{
+      const doc=await webApi.generatePreview(ws,raw.id,cleanId,profile,model);
+      await qc.invalidateQueries({queryKey:["entities",accountId,ws]});
+      setComposer(false);setCloudConsent(false);setStatus("Resumo salvo na Biblioteca.");
+      onRead(adaptDocument(doc,raw));
+    }catch(e){
+      setError(e instanceof Error?e.message:"O resumo não foi concluído.");setStatus("");
+    }finally{setGenerating(false)}
   }
   return <section className="preview-section desktop-preview-section" aria-label="Prévia estruturada">
     <div className="preview-section-head">
@@ -175,22 +205,18 @@ export function PreviewExperience({raw,documents,onRead}:{
       <button className="secondary preview-create" aria-expanded={composer}
         onClick={()=>setComposer(x=>!x)}><Plus size={15}/>{composer?"Fechar opções":"Criar prévia"}</button>
     </div>
-    {documents.length>0||demoDoc?
+    {documents.length>0?
       <div className="preview-list">
         {documents.map(x=><button className="preview-item" key={x.id} onClick={()=>onRead(adaptDocument(x,raw))}>
           <span className="preview-item-icon"><FileText size={17}/></span>
           <span className="preview-item-copy"><strong>{x.title}</strong><span>{formatDate(x.created_ms)} · Leitura</span></span>
           <span className="preview-readonly">Leitura</span><ChevronRight size={16}/></button>)}
-        {demoDoc&&<button className="preview-item" onClick={()=>onRead(demoDoc)}>
-          <span className="preview-item-icon"><Sparkles size={17}/></span>
-          <span className="preview-item-copy"><strong>Exemplo visual: {demoDoc.title}</strong>
-            <span>Não persistido · Demonstração</span></span>
-          <ChevronRight size={16}/></button>}
+
       </div>:
       !composer&&<div className="preview-empty"><FileText size={18}/><span>Nenhuma prévia criada para este transcript.</span></div>}
     {composer&&<div className="preview-composer">
       <div className="preview-composer-intro"><strong>Como deseja organizar esta prévia?</strong>
-        <span>Escolha o motor e o perfil. A geração real só começa após uma confirmação em versão futura.</span>
+        <span>Escolha o perfil e confirme expressamente o envio do texto ao provedor.</span>
       </div>
       <div className="preview-composer-grid">
         <label><span>Motor de formatação</span><span>Provedor</span>
@@ -212,12 +238,15 @@ export function PreviewExperience({raw,documents,onRead}:{
           <p className="preview-profile-tip">Dica: o perfil define como o conteúdo será organizado. Após gerar, a prévia abre automaticamente.</p>
         </div>
       </div>
-      <div className="preview-engine-info"><span>{model}: perfil ilustrativo de formatação. A API e os preços ainda não foram configurados no Web.</span><strong>Custo estimado indisponível</strong></div>
+      <div className="preview-engine-info"><span>{processing.data?.openai_ready?"O texto será processado pelo OpenAI. A transcrição RAW será preservada.":"Geração indisponível até configurar OPENAI_API_KEY no backend."}</span><strong>Custo estimado indisponível</strong></div>
+      <div className="engine-info">{processing.data?.cost_notice??"Consulte as tarifas antes de gerar."}</div>
+      <label className="engine-info"><input type="checkbox" checked={cloudConsent} onChange={e=>setCloudConsent(e.target.checked)}/> Autorizo o envio do texto desta transcrição ao OpenAI para gerar o resumo. Pode haver cobrança externa.</label>
       <div className="preview-composer-actions">
-        <button disabled={generating} onClick={runDemo}>{generating?<><span className="spinner"/> A gerar prévia...</>:"Gerar prévia"}</button>
-        <span>Demonstrativo visual. Não há transmissão a fornecedores de IA.</span>
+        <button disabled={generating||!cloudConsent||!processing.data?.openai_ready} onClick={()=>void runGeneration()}>{generating?<><span className="spinner"/> A gerar prévia...</>:"Gerar prévia"}</button>
+        <span>Somente após sua confirmação o texto será enviado ao provedor.</span>
       </div>
       {status&&<div className="preview-status" role="status">{status}</div>}
+      {error&&<div className="preview-status" role="alert">{error}</div>}
     </div>}
     {!composer&&status&&<div className="preview-status" role="status">{status}</div>}
   </section>;

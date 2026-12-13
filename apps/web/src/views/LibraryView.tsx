@@ -81,7 +81,7 @@ function TranscriptDetail({ws,accountId,raw,onBack,onNotebook}:{
       {error!=null&&<ErrorNotice error={error}/>}
       {previewQuery.isLoading?<Loading label="A carregar prévias…"/>:
         previewQuery.error?<ErrorNotice error={previewQuery.error}/>:
-        <PreviewExperience raw={raw} documents={previewQuery.data?.items??[]} onRead={setActiveDocument}/>}
+        <PreviewExperience raw={raw} cleanId={clean?.id??null} ws={ws} accountId={accountId} documents={previewQuery.data?.items??[]} onRead={setActiveDocument}/>}
       <div className="desktop-lib-text-title">
         <h3>{clean?"Transcrição CLEAN":"Transcrição RAW"}</h3>
         <span className="badge">{clean?"Camada editável":"Original imutável"}</span>

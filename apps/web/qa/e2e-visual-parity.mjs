@@ -1,5 +1,6 @@
 import { chromium } from "playwright-core";
 import { mkdir } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 
 const browser=await chromium.launch({headless:true,
   executablePath:"C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
@@ -8,6 +9,28 @@ await mkdir("qa/results",{recursive:true});
 const page=await browser.newPage({viewport:{width:1478,height:960},deviceScaleFactor:1});
 const errors=[];const checkpoints=[];
 page.on("pageerror",e=>errors.push(e.message));
+// In visual QA, mock paid providers at the HTTP boundary but persist the
+// synthetic result through the real isolated local API (no cloud calls).
+await page.route("**/processing/capabilities",async route=>{
+  await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({
+    openai_ready:true,media_proxy_enabled:true,cost_notice:"Simulação sintética QA: USD 0",
+    transcription_models:["gpt-4o-transcribe"],summary_models:["gpt-4.1-mini"],
+    max_media_bytes:12582912,max_summary_chars:65000})});
+});
+await page.route("**/processing/preview",async route=>{
+  const request=route.request(),input=request.postDataJSON();
+  if(!input.confirm_cloud)throw new Error("Preview without consent");
+  const u=new URL(request.url()),match=u.pathname.match(/\/workspaces\/([^/]+)\//);
+  if(!match)throw new Error("Missing workspace");
+  const fake="# Objetivo\nOrganizar dados sintéticos.\n# Resumo\nAmostra de QA.\n# Contexto\nDemonstração controlada.\n# Tópicos\n- Primeiro tema\n# Ações\nValidar experiência.\n# Dúvidas\nNão identificadas.";
+  const result=await route.fetch({url:u.origin+"/api/v1/workspaces/"+match[1]+"/entities",method:"POST",
+    headers:{...request.headers(),"content-type":"application/json"},
+    postData:JSON.stringify({id:randomUUID(),operation_id:randomUUID(),kind:"document.preview",
+      title:"Documento sintético QA",body:fake,source_id:input.raw_id,
+      attributes:{provider:"OpenAI",engine:"gpt-4.1-mini",profile:"Detalhado"}})});
+  if(result.status()!==201)throw new Error("Synthetic preview persistence: "+await result.text());
+  await route.fulfill({response:result,status:201});
+});
 function ensure(ok,msg){if(!ok)throw new Error(msg);}
 async function shot(label){
   await page.waitForTimeout(160);
@@ -40,7 +63,7 @@ try {
   await page.locator("#trans-title").fill("Reunião de demonstração QA");
   await page.locator("#trans-content").fill("## Contexto\nEsta é uma transcrição sintética para validar a interface.\n\n## Decisões\n- Manter a interface original\n- Preservar as camadas RAW e CLEAN\n\n## Próximos passos\nTestar a apresentação visual.");
   await page.getByRole("button",{name:"Salvar RAW"}).click();
-  await page.getByText("Texto RAW salvo sem alterações.").waitFor();
+  await page.getByText("Transcrição RAW salva na Biblioteca.").waitFor();
   await page.getByRole("button",{name:"Abrir Biblioteca"}).click();
   await page.getByText("Reunião de demonstração QA").waitFor();
   await shot("02-biblioteca");
@@ -50,6 +73,7 @@ try {
   await page.getByRole("button",{name:"Criar prévia"}).click();
   await page.getByRole("combobox",{name:"Provedor de formatação"}).waitFor();
   await shot("04-compositor-previa");
+  await page.locator(".preview-composer input[type=checkbox]").check();
   await page.getByRole("button",{name:"Gerar prévia",exact:true}).click();
   await page.locator(".desktop-document-blocks").waitFor({timeout:10000});
   ensure(await page.locator(".desktop-document-block").count()>=6,"Document blocks absent");
