@@ -31,10 +31,21 @@ def main() -> int:
         data = (SOURCE / name).read_bytes()
         hashes[name] = hashlib.sha256(data).hexdigest()
         (destination / name).write_bytes(data)
+    bundle = Path(__file__).resolve().parents[1] / "apps" / "web" / "dist"
+    if not (bundle / "index.html").is_file() or not (bundle / "assets").is_dir():
+        print("The React production build is missing. Run npm run build first.", file=sys.stderr)
+        return 2
+    target = destination / "static"
+    if target.exists():
+        shutil.rmtree(target)
+    shutil.copytree(bundle, target)
+    for artifact in target.rglob("*"):
+        if artifact.is_file():
+            hashes["static/" + artifact.relative_to(target).as_posix()] = hashlib.sha256(artifact.read_bytes()).hexdigest()
     (destination / "SOURCE-PROVENANCE.json").write_text(
         json.dumps({"source": "upexnote-web/services/api/app", "sha256": hashes},
                    indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print("SaaS modules synchronized into the existing API source tree.")
+    print("SaaS modules + built React assets synchronized into the existing API source tree.")
     print("No database, service, production environment or deployment changed.")
     return 0
 

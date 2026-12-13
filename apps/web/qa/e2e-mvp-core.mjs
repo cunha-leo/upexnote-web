@@ -38,7 +38,7 @@ async function fulfillThroughRealAPI(route,kind,title,body,attributes,source_id=
 }
 await page.route("**/processing/capabilities",async route=>{
   await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({
-    openai_ready:true,media_proxy_enabled:true,transcription_models:["gpt-4o-transcribe","whisper-1"],
+    openai_ready:true,url_transcription_ready:true,media_proxy_enabled:true,transcription_models:["gpt-4o-transcribe","whisper-1"],
     summary_models:["gpt-4.1-mini"],max_media_bytes:12582912,max_summary_chars:65000
   })});
 });
@@ -48,6 +48,12 @@ await page.route("**/processing/preview",async route=>{
   await fulfillThroughRealAPI(route,"document.preview","Reunião fictícia — Resumo",
     summaryFixture,{origin:"browser_qa_synthetic",provider:"OpenAI",
     engine:"gpt-4.1-mini",profile:payload.profile},payload.raw_id);
+});
+await page.route("**/processing/transcribe-url",async route=>{
+  const payload=route.request().postDataJSON();
+  if(!payload.confirm_cloud || !payload.url.startsWith("https://"))throw new Error("Public URL request lacked consent");
+  await fulfillThroughRealAPI(route,"transcript.raw","Vídeo público QA",
+    textFixture,{origin:"browser_qa_synthetic_url",provider:"AssemblyAI",engine:"assemblyai-stt-3-7",media_transited_upexflow:false});
 });
 await page.route("**/processing/transcribe?*",async route=>{
   const request=route.request();
@@ -88,6 +94,14 @@ try{
   await page.locator("button.nb-note-row").first().click();
   await page.locator(".nb-editor").getByText("Revisar a documentação.").first().waitFor();
   await page.screenshot({path:"qa/results/mvp-03-notebook.png",fullPage:true});
+  // Validate public-media URL path: provider mocked, RAW persisted through local API.
+  await page.locator(".nav").getByRole("button",{name:"Transcrever"}).click();
+  await page.getByRole("textbox",{name:"Endereço HTTPS direto do áudio ou vídeo"}).fill("https://cdn.example.org/interview.mp4");
+  const urlButton=page.getByRole("button",{name:"Transcrever URL"});
+  requireTrue(await urlButton.isDisabled(),"URL transcribe must require consent");
+  await page.locator(".url-ingest input[type=checkbox]").check();
+  await urlButton.click();
+  await page.getByRole("button",{name:"Abrir Biblioteca"}).waitFor({timeout:15000});
   // Browser STT event + real RAW persistence via local fake-transport interception.
   await page.locator(".nav").getByRole("button",{name:"Transcrever"}).click();
   await page.locator("input[type=file][accept='audio/*,video/*']").setInputFiles({
@@ -100,7 +114,7 @@ try{
   await page.getByRole("button",{name:"Abrir Biblioteca"}).waitFor({timeout:15000});
   await page.screenshot({path:"qa/results/mvp-04-audio.png",fullPage:true});
   requireTrue(failures.length===0,"Browser errors: "+failures.join("; "));
-  console.log("MVP_BROWSER_QA_PASS: consent + text import + real API persistence + summary + notebook + media interaction");
+  console.log("MVP_BROWSER_QA_PASS: consent + text import + real API persistence + summary + notebook + public URL + media interaction");
 }catch(error){
   console.error("MVP_BROWSER_QA_FAIL",error);
   await page.screenshot({path:"qa/results/mvp-error.png",fullPage:true}).catch(()=>{});

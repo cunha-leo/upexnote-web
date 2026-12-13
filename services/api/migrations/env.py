@@ -17,7 +17,8 @@ if os.environ.get("APP_ENV") == "production" and not url.startswith("postgresql+
     raise RuntimeError("Production migrations require PostgreSQL")
 
 def run_migrations_offline() -> None:
-    context.configure(url=url, target_metadata=target_metadata, literal_binds=True, compare_type=True)
+    context.configure(url=url, target_metadata=target_metadata, literal_binds=True,
+                      compare_type=True, version_table="upexnote_saas_alembic_version")
     with context.begin_transaction():
         context.run_migrations()
 
@@ -26,7 +27,8 @@ def run_migrations_online() -> None:
     # revision moves the Web tables into upexnote_saas explicitly.
     engine = engine_for(url, use_saas_schema=False)
     with engine.connect() as connection:
-        context.configure(connection=connection, target_metadata=target_metadata, compare_type=True)
+        context.configure(connection=connection, target_metadata=target_metadata,
+                          compare_type=True, version_table="upexnote_saas_alembic_version")
         with context.begin_transaction():
             context.run_migrations()
     engine.dispose()

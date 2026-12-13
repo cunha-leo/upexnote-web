@@ -23,6 +23,7 @@ export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:str
   const processing=useQuery({queryKey:["processing-capabilities",accountId,ws],queryFn:()=>webApi.processingCapabilities(ws)});
   const [videoUrl,setVideoUrl]=useState("");
   const [urlNotice,setUrlNotice]=useState(false);
+  const [urlConsent,setUrlConsent]=useState(false);
   const [provider,setProvider]=useState("OpenAI");
   const [model,setModel]=useState("gpt-4o-transcribe");
   const [importOpen,setImportOpen]=useState(false);
@@ -33,6 +34,16 @@ export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:str
   const [error,setError]=useState<unknown>(null);
   const [saved,setSaved]=useState(false);
 
+  async function transcribeUrl(){
+    if(busy||!urlConsent||!processing.data?.url_transcription_ready)return;
+    setBusy(true);setSaved(false);setError(null);
+    try{
+      const name=new URL(videoUrl).pathname.split("/").at(-1)?.split("?")[0]||"Mídia pública";
+      await webApi.transcribeUrl(ws,videoUrl,("Mídia pública — "+name).slice(0,260));
+      await client.invalidateQueries({queryKey:["entities",accountId,ws]});
+      setSaved(true);setVideoUrl("");setUrlConsent(false);setUrlNotice(false);
+    }catch(e){setError(e)}finally{setBusy(false)}
+  }
   async function chooseTextFile(event:ChangeEvent<HTMLInputElement>){
     const file=event.currentTarget.files?.[0];
     if(!file)return;
@@ -85,15 +96,19 @@ export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:str
       </div>
       <div className="url-ingest">
         <div className="url-ingest-heading"><Link2 size={16} strokeWidth={1.75}/>
-          <strong>Importar por URL</strong><span className="url-ingest-pill">YouTube</span></div>
-        <p className="engine-info">YouTube: vídeos, lives e links não listados acessíveis.</p>
+          <strong>Importar por URL</strong><span className="url-ingest-pill">Mídia pública direta</span></div>
+        <p className="engine-info">Cole uma URL HTTPS direta para arquivo público com fala (.mp4, .mp3, .wav, .m4a). Links de páginas YouTube não são arquivos diretos.</p>
         <div className="row url-ingest-row">
-          <input value={videoUrl} onChange={e=>{setVideoUrl(e.currentTarget.value);setUrlNotice(false)}}
-            placeholder="Cole o endereço do vídeo YouTube..." aria-label="Endereço do vídeo YouTube"/>
+          <input value={videoUrl} onChange={e=>{setVideoUrl(e.currentTarget.value);setUrlNotice(false);setUrlConsent(false)}}
+            placeholder="https://.../arquivo-com-fala.mp4" aria-label="Endereço HTTPS direto do áudio ou vídeo"/>
           <button type="button" className="secondary" disabled={!videoUrl.trim()}
             onClick={()=>setUrlNotice(true)}>Analisar link</button>
         </div>
-        {urlNotice&&<div className="engine-info" role="status">Análise de URL ainda não conectada na edição Web. Nenhum vídeo foi transferido.</div>}
+        {urlNotice&&<div className="engine-info" role="status">Use um link direto de arquivo público. O link será enviado ao AssemblyAI somente após autorização explícita; a mídia não atravessa a VPS.</div>}
+        <div className="engine-info">Transcrição direta por URL: {processing.data?.url_transcription_ready?"provedor configurado.":"indisponível até configurar AssemblyAI e aviso de custo no servidor."}</div>
+        {videoUrl.trim()&&<label className="engine-info"><input type="checkbox" checked={urlConsent} onChange={e=>setUrlConsent(e.target.checked)}/> Autorizo que AssemblyAI acesse esta mídia pública para transcrever, sujeito a custo externo. Confirmo que posso utilizar este conteúdo.</label>}
+        <div className="row"><button type="button" disabled={busy||!urlConsent||!processing.data?.url_transcription_ready||!videoUrl.trim()}
+          onClick={()=>void transcribeUrl()}>{busy?"Transcrevendo URL…":"Transcrever URL"}</button></div>
       </div>
       <div className="field">
         <label htmlFor="desktop-output">Guardar em (opcional — só desta vez)</label>

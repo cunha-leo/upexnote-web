@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import os
+from pathlib import Path
 import time
 import uuid
 from collections.abc import Generator
@@ -13,6 +14,8 @@ from typing import Annotated, Literal
 
 from argon2 import PasswordHasher, exceptions as argon_errors
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import and_, func, or_, select, text
@@ -86,6 +89,13 @@ class EntityDelete(BaseModel):
     operation_id: uuid.UUID
     base_revision: int = Field(ge=1)
 
+class UrlTranscribeIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    url: str = Field(min_length=16, max_length=1800)
+    title: str = Field(min_length=1, max_length=260)
+    operation_id: uuid.UUID
+    confirm_cloud: bool = False
+
 class GeneratePreviewIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     raw_id: uuid.UUID
@@ -132,7 +142,8 @@ def decode_cursor(cursor: str) -> tuple[int, str]:
         raise HTTPException(422, "Cursor de paginação inválido") from exc
 
 def create_app(database_url: str | None = None, session_secret: str | None = None,
-               *, environment_override: str | None = None) -> FastAPI:
+               *, environment_override: str | None = None,
+               static_dir: str | None = None) -> FastAPI:
     environment = environment_override or os.environ.get("APP_ENV", "development")
     url = database_url or require_database_url()
     if environment == "production" and not url.startswith("postgresql+psycopg://"):
@@ -235,6 +246,7 @@ def create_app(database_url: str | None = None, session_secret: str | None = Non
                                 db: Session = Depends(get_db)):
         authorize(db, workspace_id, auth[0])
         return {"openai_ready": processing.configured(),
+                "url_transcription_ready": processing.assemblyai_ready(),
                 "media_proxy_enabled": environment != "production",
                 "cost_notice": processing.cost_notice() or "Tarifa não configurada: operações pagas indisponíveis.",
                 "transcription_models": sorted(processing.STT_MODELS),
@@ -289,6 +301,38 @@ def create_app(database_url: str | None = None, session_secret: str | None = Non
             source_id=None, parent_id=None, revision=1, created_ms=stamp,
             updated_ms=stamp, attributes={"origin": "web_cloud_stt", "provider": "OpenAI",
                                            "engine": model, "media_persisted": False},
+        )
+        db.add(entity)
+        db.flush()
+        change(db, entity, "create", op)
+        db.commit()
+        return serialize_entity(entity)
+
+    @app.post("/api/v1/workspaces/{workspace_id}/processing/transcribe-url", status_code=201)
+    async def process_transcription_url(
+        workspace_id: str, body: UrlTranscribeIn,
+        auth: tuple[User, AuthSession] = Depends(require_csrf),
+        db: Session = Depends(get_db),
+    ):
+        authorize(db, workspace_id, auth[0])
+        if not body.confirm_cloud:
+            raise HTTPException(422, "Confirme o envio da URL de mídia pública ao provedor.")
+        processing.validate_remote_media_url(body.url)
+        op = str(body.operation_id)
+        past = prior_change(db, workspace_id, op)
+        if past:
+            return past.snapshot
+        if not processing.assemblyai_ready():
+            raise HTTPException(503, "Transcrição de URL indisponível: configure o provedor e aviso de custo.")
+        transcript, actual_model = await processing.transcribe_public_url(body.url)
+        stamp = milliseconds()
+        entity = Entity(
+            id=uid(), workspace_id=workspace_id, kind="transcript.raw",
+            title=body.title, body=transcript, source_id=None, parent_id=None,
+            revision=1, created_ms=stamp, updated_ms=stamp,
+            attributes={"origin": "web_direct_url_stt", "provider": "AssemblyAI",
+                        "engine": actual_model, "media_persisted": False,
+                        "media_transited_upexflow": False},
         )
         db.add(entity)
         db.flush()
@@ -550,6 +594,23 @@ def create_app(database_url: str | None = None, session_secret: str | None = Non
                             for x in visible],
                 "next_cursor": visible[-1].seq if visible else after,
                 "has_more": len(changes) > limit}
+
+    if static_dir:
+        # Serve the already-built React bundle in the SAME central API process.
+        # This directory is copied at build time; never build or write on the VPS.
+        root = Path(static_dir).resolve()
+        if not (root / 'index.html').is_file() or not (root / 'assets').is_dir():
+            raise RuntimeError('SaaS static bundle is missing or incomplete')
+        app.mount('/assets', StaticFiles(directory=root / 'assets'), name='saas-assets')
+
+        @app.get('/{spa_path:path}', include_in_schema=False)
+        def serve_spa(spa_path: str):
+            # Reject unknown API paths and fake static paths; do not hide 404s
+            # behind index.html or allow arbitrary files outside the bundle.
+            allowed_routes = {'', 'transcribe', 'library', 'notebooks', 'settings', 'support'}
+            if spa_path not in allowed_routes:
+                raise HTTPException(404, 'Recurso indisponível')
+            return FileResponse(root / 'index.html', media_type='text/html')
 
     return app
 

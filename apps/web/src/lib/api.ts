@@ -82,9 +82,12 @@ export const webApi = {
   remove: (ws: string, entity: Entity) =>
     request<Entity>(`/workspaces/${ws}/entities/${entity.id}`, { method: "DELETE",
       body: JSON.stringify({ base_revision: entity.revision, operation_id: crypto.randomUUID() }) }),
-  processingCapabilities: (ws: string) => request<{openai_ready:boolean;media_proxy_enabled:boolean;cost_notice:string;transcription_models:string[];summary_models:string[];max_media_bytes:number;max_summary_chars:number}>(`/workspaces/${encodeURIComponent(ws)}/processing/capabilities`),
+  processingCapabilities: (ws: string) => request<{openai_ready:boolean;url_transcription_ready:boolean;media_proxy_enabled:boolean;cost_notice:string;transcription_models:string[];summary_models:string[];max_media_bytes:number;max_summary_chars:number}>(`/workspaces/${encodeURIComponent(ws)}/processing/capabilities`),
   transcribe: (ws: string, file: File, model: string) => request<Entity>(`/workspaces/${encodeURIComponent(ws)}/processing/transcribe?model=${encodeURIComponent(model)}`, {
     method:"POST",body:file,headers:{"X-File-Name":encodeURIComponent(file.name),"X-Consent-Cloud":"yes","X-Operation-Id":crypto.randomUUID()}
+  }),
+  transcribeUrl: (ws: string, url: string, title: string) => request<Entity>(`/workspaces/${encodeURIComponent(ws)}/processing/transcribe-url`,{
+    method:'POST',body:JSON.stringify({url,title,operation_id:crypto.randomUUID(),confirm_cloud:true})
   }),
   generatePreview: (ws: string, rawId: string, cleanId: string | null, profile: string, model: string) => request<Entity>(`/workspaces/${encodeURIComponent(ws)}/processing/preview`,{
     method:"POST",body:JSON.stringify({raw_id:rawId,clean_id:cleanId,profile,model,operation_id:crypto.randomUUID(),confirm_cloud:true})
