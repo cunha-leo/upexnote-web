@@ -35,3 +35,9 @@
 - Paridade visual `qa/e2e-visual-parity.mjs`: 20 estados PASS, `PAGE_ERRORS 0`.
 - A configuração de credenciais por ferramenta remota permanece bloqueada. **Não contornar o bloqueio**, não aplicar staging antes de possuir senha dedicada segura; não copiar senha administrativa `postgres` para o SaaS.
 - Próximo passo assistido: proprietário define credencial exclusiva de `upexnote_saas_app` por mecanismo seguro (ex. console PostgreSQL nativo), não divulga senha no chat; a credencial deve ser colocada diretamente na configuração segura do serviço. Após credenciais e autorização do canal seguro, configurar SaaS + host no EasyPanel em implantação protegida, com rollback e smoke tests.
+
+## Credencial temporária Windows (13/12, noite)
+- Gerada senha aleatória de 32 bytes (codificação hexadecimal com 64 caracteres) para a role PostgreSQL `upexnote_saas_app`.
+- Armazenada no Windows Credential Manager do perfil `cunha` como credencial genérica `UpexNote.SaaS.PostgreSQL.upexnote_saas_app` (persistência local). Existência confirmada por `cmdkey /list`; valor secreto nunca exibido em chat, arquivos de projeto ou logs.
+- **Somente armazenada.** Esta senha ainda **NÃO foi aplicada ao usuário no PostgreSQL**, nem inserida no EasyPanel. Ainda não existe credencial de conexão SaaS funcional.
+- Recuperação futura: na conta Windows autorizada, pela API nativa Credential Manager; a UI de Credenciais do Windows pode listar o registro sem revelar o valor. Transferir posteriormente para cofre dedicado e revisar ciclo de vida.
