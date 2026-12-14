@@ -41,3 +41,13 @@
 - Armazenada no Windows Credential Manager do perfil `cunha` como credencial genérica `UpexNote.SaaS.PostgreSQL.upexnote_saas_app` (persistência local). Existência confirmada por `cmdkey /list`; valor secreto nunca exibido em chat, arquivos de projeto ou logs.
 - **Somente armazenada.** Esta senha ainda **NÃO foi aplicada ao usuário no PostgreSQL**, nem inserida no EasyPanel. Ainda não existe credencial de conexão SaaS funcional.
 - Recuperação futura: na conta Windows autorizada, pela API nativa Credential Manager; a UI de Credenciais do Windows pode listar o registro sem revelar o valor. Transferir posteriormente para cofre dedicado e revisar ciclo de vida.
+
+## Atualização — publicação controlada da API integrada (13/12, noite)
+- Console PostgreSQL do EasyPanel: consulta de leitura após limpar o buffer com `\\r` retornou `password_set=t` para `upexnote_saas_app`. Isso confirma que a role tem uma senha armazenada, mas ainda não autentica que ela corresponde ao segredo do Windows.
+- EasyPanel: serviço existente `upexflow/upexnote-api` alterado da branch `main` para `feat/saas-unified-api-20261213`, com persistência verificada após recarregar a página; repositório `cunha-leo/upexnote` e subdiretório `/services/api` preservados.
+- Implantação acionada no EasyPanel e concluída com `### Success`; build da API integrada correspondente ao checkpoint `c6e0a03`. Não houve novas tabelas, containers, bancos ou alteração da `main`.
+- Smoke tests pós-deploy: `https://api.upexflow.com/health` HTTP 200, `https://api.upexflow.com/v1` HTTP 200, `https://api.upexflow.com/api/v1/auth/session` HTTP 404 (SaaS desabilitado).
+- Ambiente atual do serviço: 20 entradas administrativas preservadas; `UPEXNOTE_SAAS_*` ausentes. `UPEXNOTE_SAAS_ENABLED` permanece no default `false`. A URL `https://upexnote.upexflow.com/` ainda não está roteada no EasyPanel.
+- A ferramenta de Desktop Remote bloqueou a tentativa de preparar automaticamente segredos/variáveis de ambiente. **Não contornar o bloqueio nem executar scripts equivalentes por outros caminhos.** Nenhuma configuração de SaaS foi parcialmente salva.
+- Próxima dependência: preparar por caminho autorizado três segredos (URL de conexão com senha já armazenada no Gerenciador de Credenciais do Windows, session secret e preview password), adicionar as cinco variáveis SaaS e a rota HTTPS no serviço existente. Somente ativar quando todas estiverem completas; validar rollback, 401/404/200 e autorização de conta QA antes de passar URL ao Work.
+- Observação operacional: evitar `SendKeys` sem confirmar foco. O console do EasyPanel expôs `Terminal input` via UI Automation, e a consulta foi executada corretamente após confirmar janela, aba selecionada, controle com foco e foreground HWND.
