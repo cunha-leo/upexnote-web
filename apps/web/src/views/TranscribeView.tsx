@@ -3,7 +3,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, FileText, FolderOpen, Link2 } from "lucide-react";
 import { ErrorNotice } from "../components/Feedback";
 import { webApi } from "../lib/api";
-import { selectLocalFolder, supportsLocalFolder, writeRawToFolder, type LocalDirectory } from "../lib/localExport";
 
 const ENGINE_MODELS:Record<string,string[]>={
   AssemblyAI:["AssemblyAI Universal-3.5 Pro (recomendado)","AssemblyAI STT-3.7 (benchmark pendente)"],
@@ -19,8 +18,10 @@ export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:str
   const client=useQueryClient();
   const mediaPicker=useRef<HTMLInputElement>(null);
   const [mediaName,setMediaName]=useState("");
-  const [localFolder,setLocalFolder]=useState<LocalDirectory|null>(null);
-  const [folderNotice,setFolderNotice]=useState("");
+  const [destinationPath,setDestinationPath]=useState("");
+  const [destinationEdited,setDestinationEdited]=useState(false);
+  const [savingDestination,setSavingDestination]=useState(false);
+  const [destinationNotice,setDestinationNotice]=useState("");
   const [mediaFile,setMediaFile]=useState<File|null>(null);
   const [cloudConsent,setCloudConsent]=useState(false);
   const processing=useQuery({queryKey:["processing-capabilities",accountId,ws],queryFn:()=>webApi.processingCapabilities(ws)});
@@ -49,15 +50,26 @@ export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:str
     if(recommended){setProvider(recommended.provider);setModel(recommended.id)}
   },[processing.data?.localfirst_ready]);
 
-  async function chooseLocalDestination(){
+  useEffect(()=>{
+    if(!destinationEdited && processing.data?.localfirst_storage?.directory)
+      setDestinationPath(processing.data.localfirst_storage.directory);
+  },[processing.data?.localfirst_storage?.directory,destinationEdited]);
+
+  async function saveLocalDestination(){
+    if(!localMode||busy||savingDestination||!destinationEdited||!destinationPath.trim())return;
+    setSavingDestination(true);setDestinationNotice("");
     try{
-      const folder=await selectLocalFolder();
-      setLocalFolder(folder);
-      setFolderNotice("Pasta autorizada para uma cópia RAW desta operação; o original continua no destino do Local First.");
+      const current=processing.data?.localfirst_storage;
+      const result=await webApi.updateLocalfirstSettings(ws,destinationPath.trim(),current?.organize??true);
+      const updated=await processing.refetch();
+      if(updated.data?.localfirst_storage?.directory!==result.directory)
+        throw new Error("O servidor não confirmou o caminho. Confira as Definições.");
+      setDestinationPath(result.directory);
+      setDestinationEdited(false);
+      setDestinationNotice("Destino salvo e confirmado no Local First. As próximas transcrições usarão essa pasta.");
     }catch(e){
-      if(e instanceof DOMException&&e.name==="AbortError")return;
-      setError(e);
-    }
+      setDestinationNotice("Não foi possível salvar o caminho: "+(e instanceof Error?e.message:"Verifique se a pasta existe e está acessível."));
+    }finally{setSavingDestination(false)}
   }
   async function transcribeUrl(){
     if(busy||!urlConsent||!processing.data?.url_transcription_ready)return;
@@ -86,15 +98,9 @@ export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:str
     if(!mediaFile||!cloudConsent||busy)return;
     setBusy(true);setError(null);setSaved(false);
     try{
-      const raw=await webApi.transcribe(ws,mediaFile,model);
+      await webApi.transcribe(ws,mediaFile,model);
       await client.invalidateQueries({queryKey:["entities",accountId,ws]});
       setSaved(true);setMediaFile(null);setMediaName("");setCloudConsent(false);
-      if(localFolder){
-        try{
-          const output=await writeRawToFolder(localFolder,raw);
-          setFolderNotice("RAW exportado para "+localFolder.name+": "+output);
-        }catch(e){setFolderNotice("RAW salvo na Biblioteca, mas a exportação para a pasta escolhida falhou.");}
-      }
     }catch(e){setError(e)}finally{setBusy(false)}
   }
   async function save(event:FormEvent){
@@ -142,18 +148,23 @@ export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:str
           onClick={()=>void transcribeUrl()}>{busy?"Transcrevendo URL…":"Transcrever URL"}</button></div>
       </div>
       <div className="field">
-        <label htmlFor="desktop-output">Exportar cópia RAW para uma pasta (opcional)</label>
+        <label htmlFor="desktop-output">Destino das transcrições — caminho local</label>
         <div className="row">
-          <input id="desktop-output" type="text" readOnly value={localFolder?.name??""}
-            placeholder={localMode?(processing.data?.localfirst_storage?.directory??"Pasta padrão do Local First"):"Biblioteca Web / Transcrições"}
-            title="A pasta selecionada é usada apenas para exportar o RAW após transcrever; nenhum caminho é enviado ao backend."/>
-          <button className="secondary" type="button" disabled={!localMode||!supportsLocalFolder()}
-            onClick={()=>void chooseLocalDestination()} title={localMode?"Selecionar pasta local para exportar o RAW desta vez":"A escolha local só está disponível no modo Local First"}>Escolher pasta para cópia</button>
+          <input id="desktop-output" type="text" value={localMode?destinationPath:""}
+            readOnly={!localMode} disabled={!localMode||savingDestination}
+            onChange={e=>{setDestinationPath(e.currentTarget.value);setDestinationEdited(true);setDestinationNotice("");}}
+            placeholder={localMode?"Digite ou cole o caminho completo da pasta":"Biblioteca Web / Transcrições"}
+            title="Salva o caminho no Local First, sem abrir seletor de pastas no Edge."/>
+          <button className="secondary" type="button"
+            disabled={!localMode||busy||savingDestination||!destinationEdited||!destinationPath.trim()}
+            onClick={()=>void saveLocalDestination()}>
+            {savingDestination?"Salvando…":"Salvar caminho"}
+          </button>
         </div>
         <div className="engine-info">{localMode
-          ? "O Local First salva a transcrição principal na pasta padrão das Definições. Esta escolha é apenas para exportar uma cópia RAW extra, não para enviar arquivos. Se o Edge bloquear uma pasta, crie uma subpasta comum em Documentos e selecione-a."
-          : "No SaaS hospedado, o armazenamento fica na Biblioteca Web; não há acesso às pastas do seu computador."}</div>
-        {folderNotice&&<div className="engine-info" role="status">{folderNotice}</div>}
+          ? "Digite ou cole o caminho absoluto de uma pasta existente e clique em Salvar caminho. A alteração é persistida no Local First e nas Definições. Sem upload e sem seletor do navegador."
+          : "No SaaS hospedado, as transcrições ficam na Biblioteca Web, sem acesso às pastas do computador."}</div>
+        {destinationNotice&&<div className="engine-info" role="status">{destinationNotice}</div>}
       </div>
       <div className="field desktop-engine-field">
         <label>Motor de transcrição</label>
