@@ -3,10 +3,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Bold, BookOpen, ChevronDown, ChevronRight, Download, FileText, FolderOpen, Heading2,
   History, Italic, Link2, List, ListOrdered, MessageSquarePlus, PanelRight,
-  Plus, Tag, Trash2, Underline, Highlighter, Pilcrow, Pencil
+  PanelLeftClose, PanelLeftOpen, Plus, Tag, Trash2, Underline, Highlighter, Pilcrow, Pencil
 } from "lucide-react";
 import { ErrorNotice, Loading } from "../components/Feedback";
-import { RichNoteView } from "../components/RichNoteView";
+import { RichTextEditor, markdownFromEditor, hydrateEditor } from "../components/RichTextEditor";
+import type { ExportSections } from "../lib/exportNote";
 import { type Entity, isConflict, webApi } from "../lib/api";
 
 type PanelTab="annotations"|"references"|"links"|"glossary"|"export"|"versions";
@@ -24,9 +25,9 @@ const safeName=(name:string)=>name.replace(/[\\/:*?"<>|]/g,"-").slice(0,100)||"n
 export function NotebooksView({ws,accountId}:{ws:string;accountId:string}){
   const qc=useQueryClient();
   const collectionsQuery=useQuery({queryKey:["entities",accountId,ws,"notebook.collection"],
-    queryFn:()=>webApi.list(ws,{kind:"notebook.collection",limit:50})});
+    queryFn:()=>webApi.listAll(ws,"notebook.collection")});
   const notesQuery=useQuery({queryKey:["entities",accountId,ws,"notebook.note"],
-    queryFn:()=>webApi.list(ws,{kind:"notebook.note",limit:50})});
+    queryFn:()=>webApi.listAll(ws,"notebook.note")});
   const collections=collectionsQuery.data?.items??[];
   const notes=notesQuery.data?.items??[];
   const [expanded,setExpanded]=useState<Set<string>>(new Set());
@@ -38,7 +39,16 @@ export function NotebooksView({ws,accountId}:{ws:string;accountId:string}){
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState<unknown>(null);
   const [saved,setSaved]=useState(false);
-  const [richMode,setRichMode]=useState(false);
+  const [treeOpen,setTreeOpen]=useState(true);
+  const [formatting,setFormatting]=useState<Record<string,boolean>>({});
+  const [exportLayers,setExportLayers]=useState<ExportSections>({
+    body:true,annotations:true,references:true,glossary:true,links:true,provenance:true,
+  });
+  const [exportBusy,setExportBusy]=useState(false);
+  const [exportError,setExportError]=useState("");
+  const [linkTarget,setLinkTarget]=useState("");
+  const [keyword,setKeyword]=useState("");
+  const [restoringVersion,setRestoringVersion]=useState<string|null>(null);
   const [createOpen,setCreateOpen]=useState(false);
   const [newName,setNewName]=useState("");
   const [parentId,setParentId]=useState<string|null>(null);
@@ -51,7 +61,7 @@ export function NotebooksView({ws,accountId}:{ws:string;accountId:string}){
   const [refUrl,setRefUrl]=useState("");
   const [glossTerm,setGlossTerm]=useState("");
   const [glossBody,setGlossBody]=useState("");
-  const editor=useRef<HTMLTextAreaElement|null>(null);
+  const editor=useRef<HTMLDivElement>(null);
 
   const annotations=useQuery({queryKey:["entities",accountId,ws,"annotation",selectedNoteId],
     queryFn:()=>webApi.list(ws,{kind:"notebook.annotation",source_id:selectedNoteId!,limit:50}),enabled:!!selectedNoteId});
@@ -59,6 +69,14 @@ export function NotebooksView({ws,accountId}:{ws:string;accountId:string}){
     queryFn:()=>webApi.list(ws,{kind:"notebook.reference",source_id:selectedNoteId!,limit:50}),enabled:!!selectedNoteId});
   const glossary=useQuery({queryKey:["entities",accountId,ws,"glossary",selectedNoteId],
     queryFn:()=>webApi.list(ws,{kind:"notebook.glossary",source_id:selectedNoteId!,limit:50}),enabled:!!selectedNoteId});
+  const links=useQuery({queryKey:["entities",accountId,ws,"links",selectedNoteId],
+    queryFn:()=>webApi.list(ws,{kind:"notebook.link",source_id:selectedNoteId!,limit:50}),enabled:!!selectedNoteId});
+  const allLinks=useQuery({queryKey:["entities",accountId,ws,"all-links"],
+    queryFn:()=>webApi.listAll(ws,"notebook.link"),enabled:!!selectedNoteId});
+  const keywords=useQuery({queryKey:["entities",accountId,ws,"keywords",selectedNoteId],
+    queryFn:()=>webApi.list(ws,{kind:"notebook.keyword",source_id:selectedNoteId!,limit:50}),enabled:!!selectedNoteId});
+  const versions=useQuery({queryKey:["entities",accountId,ws,"versions",selectedNoteId],
+    queryFn:()=>webApi.list(ws,{kind:"notebook.version",source_id:selectedNoteId!,limit:50}),enabled:!!selectedNoteId});
 
   useEffect(()=>{
     if(collections.length&&expanded.size===0)
@@ -67,7 +85,7 @@ export function NotebooksView({ws,accountId}:{ws:string;accountId:string}){
   useEffect(()=>{
     setNoteTitle(selected?.title??"");setBody(selected?.body??"");
     setDraftRevision(selected?.revision??null);setSaved(false);setError(null);
-    setRichMode(Boolean(selected?.body?.trim()));
+    setRestoringVersion(null);
     // não rebasear silenciosamente durante edição; atualizar só ao selecionar
   },[selectedNoteId]);
 
@@ -104,16 +122,17 @@ export function NotebooksView({ws,accountId}:{ws:string;accountId:string}){
         parent_id:collectionId,attributes:{}});
       await qc.invalidateQueries({queryKey:["entities",accountId,ws]});
       setSelectedNoteId(created.id);
-      setDraftRevision(created.revision);setNoteTitle(created.title);setBody("");setSaved(false);setRichMode(false);
+      setDraftRevision(created.revision);setNoteTitle(created.title);setBody("");setSaved(false);
     }catch(e){setError(e)}finally{setBusy(false)}
   }
   async function saveNote(e:FormEvent){
     e.preventDefault();if(!selected||busy)return;
     setBusy(true);setError(null);
     try{
+      const content=editor.current?markdownFromEditor(editor.current):body;
       const update=await webApi.update(ws,{...selected,revision:draftRevision??selected.revision},
-        {title:noteTitle.trim()||"Nota sem título",body});
-      setDraftRevision(update.revision);setSaved(true);setRichMode(Boolean(body.trim()));
+        {title:noteTitle.trim()||"Nota sem título",body:content});
+      setBody(content);setDraftRevision(update.revision);setSaved(true);
       await qc.invalidateQueries({queryKey:["entities",accountId,ws]});
     }catch(e){
       setError(isConflict(e)?"Conflito: existe outra revisão desta nota no servidor. Seu texto não foi sobrescrito; copie-o antes de recarregar.":e);
@@ -127,24 +146,79 @@ export function NotebooksView({ws,accountId}:{ws:string;accountId:string}){
       await qc.invalidateQueries({queryKey:["entities",accountId,ws]});
     }catch(e){setError(e)}finally{setBusy(false)}
   }
-  function wrapSelected(before:string,after=before,atStart=false){
-    if(richMode){setRichMode(false);window.setTimeout(()=>editor.current?.focus(),0);return}
-    const input=editor.current;if(!input)return;
-    const start=input.selectionStart,end=input.selectionEnd;
-    const value=input.value;
-    const startOfLine=atStart?value.lastIndexOf("\n",start-1)+1:start;
-    const content=value.slice(startOfLine,end);
-    const next=value.slice(0,startOfLine)+before+content+after+value.slice(end);
-    setBody(next);setSaved(false);
-    requestAnimationFrame(()=>{input.focus();input.setSelectionRange(startOfLine+before.length,end+before.length)});
+  function refreshFormatting(){
+    const node=editor.current;
+    if(!node)return;
+    const selection=window.getSelection();
+    if(!selection?.anchorNode||!node.contains(selection.anchorNode))return;
+    const names=["bold","italic","underline","insertUnorderedList","insertOrderedList"];
+    const active:Record<string,boolean>={};
+    for(const name of names){
+      try{active[name]=document.queryCommandState(name)}catch{active[name]=false}
+    }
+    try{
+      active["heading"]=String(document.queryCommandValue("formatBlock")).toLowerCase().includes("h2");
+      const highlight=String(document.queryCommandValue("hiliteColor")).toLowerCase();
+      active["hiliteColor"]=highlight==="rgb(254, 240, 138)"||highlight==="#fef08a";
+    }catch{active["heading"]=false;active["hiliteColor"]=false}
+    setFormatting(active);
   }
-  async function createAux(kind:"notebook.annotation"|"notebook.reference"|"notebook.glossary",title:string,bodyText:string,attributes:Record<string,unknown>={}){
+  function exec(command:string,value?:string){
+    const node=editor.current;
+    if(!node)return;
+    node.focus({preventScroll:true});
+    const ok=document.execCommand(command,false,value);
+    if(ok){
+      setBody(markdownFromEditor(node));setSaved(false);
+    }
+    refreshFormatting();
+  }
+  useEffect(()=>{
+    const update=()=>refreshFormatting();
+    document.addEventListener("selectionchange",update);
+    return()=>document.removeEventListener("selectionchange",update);
+  },[]);
+  async function saveVersion(){
+    if(!selected||busy)return;
+    setBusy(true);setError(null);
+    try{
+      const latest=editor.current?markdownFromEditor(editor.current):body;
+      await webApi.create(ws,{kind:"notebook.version",
+        title:noteTitle.trim()||selected.title,body:latest,source_id:selected.id,
+        attributes:{note_revision:draftRevision??selected.revision}});
+      await qc.invalidateQueries({queryKey:["entities",accountId,ws]});
+      setSaved(true);
+    }catch(e){setError(e)}finally{setBusy(false)}
+  }
+  function restoreVersion(item:Entity){
+    const box=editor.current;
+    if(box)hydrateEditor(box,item.body);
+    setBody(item.body);setSaved(false);
+    setRestoringVersion(item.id);
+    setPanelTab("versions");
+  }
+  async function exportZip(){
+    if(!selected||exportBusy)return;
+    setExportBusy(true);setExportError("");
+    try{
+      const {exportNoteZip}=await import("../lib/exportNote");
+      await exportNoteZip({
+        note:selected,title:noteTitle,markdown:editor.current?markdownFromEditor(editor.current):body,
+        sections:exportLayers,annotations:annotations.data?.items??[],
+        references:references.data?.items??[],glossary:glossary.data?.items??[],
+        keywords:keywords.data?.items??[],links:links.data?.items??[],
+      });
+    }catch(e){setExportError(e instanceof Error?e.message:"Não foi possível exportar ZIP.")}
+    finally{setExportBusy(false)}
+  }
+  async function createAux(kind:"notebook.annotation"|"notebook.reference"|"notebook.glossary"|"notebook.keyword"|"notebook.link",title:string,bodyText:string,attributes:Record<string,unknown>={}){
     if(!selected||busy)return;
     setBusy(true);setError(null);
     try{
       await webApi.create(ws,{kind,title,body:bodyText,source_id:selected.id,attributes});
       await qc.invalidateQueries({queryKey:["entities",accountId,ws]});
       setNoteAction("");setRefTitle("");setRefUrl("");setGlossTerm("");setGlossBody("");
+      setKeyword("");setLinkTarget("");
     }catch(e){setError(e)}finally{setBusy(false)}
   }
   function exportMarkdown(){
@@ -181,7 +255,7 @@ export function NotebooksView({ws,accountId}:{ws:string;accountId:string}){
               <span>{n.title||"Nota sem título"}</span>
             </button>
             <span className="nb-note-row-actions">
-              <button className="nb-icon-btn" title="Editar nota" onClick={()=>{setSelectedNoteId(n.id);setRichMode(false)}}>
+              <button className="nb-icon-btn" title="Editar nota" onClick={()=>{setSelectedNoteId(n.id);editor.current?.focus()}}>
                 <Pencil size={13}/></button>
               <button className="nb-icon-btn nb-icon-danger" title="Excluir nota"
                 onClick={()=>void deleteNote(n)}><Trash2 size={13}/></button>
@@ -193,9 +267,18 @@ export function NotebooksView({ws,accountId}:{ws:string;accountId:string}){
   };
 
   return <div className="nb-workspace desktop-notebook">
-    <div className="nb-sidebar" style={{width:sidebarWidth,flex:`0 0 ${sidebarWidth}px`}}>
+    {!treeOpen&&<button className="nb-tree-reopen" type="button" title="Mostrar árvore do Caderno"
+      aria-label="Mostrar árvore do Caderno" onClick={()=>setTreeOpen(true)}>
+      <PanelLeftOpen size={18}/></button>}
+    {treeOpen&&<div className="nb-sidebar" style={{width:sidebarWidth,flex:`0 0 ${sidebarWidth}px`}}>
       <div className="nb-sidebar-header"><h3>Caderno</h3>
-        <button className="nb-icon-btn" title="Novo Caderno" onClick={()=>{setParentId(null);setCreateOpen(v=>!v)}}><Plus size={14}/></button>
+        <div className="row">
+          <button className="nb-icon-btn" type="button" title="Novo Caderno"
+            onClick={()=>{setParentId(null);setCreateOpen(v=>!v)}}><Plus size={14}/></button>
+          <button className="nb-icon-btn" type="button" title="Recolher árvore do Caderno"
+            aria-label="Recolher árvore do Caderno" onClick={()=>setTreeOpen(false)}>
+            <PanelLeftClose size={17}/></button>
+        </div>
       </div>
       {createOpen&&<form className="desktop-create-collection" onSubmit={e=>void createCollection(e)}>
         <label htmlFor="new-collection">{parentId?"Nova seção":"Novo Caderno"}</label>
@@ -211,9 +294,10 @@ export function NotebooksView({ws,accountId}:{ws:string;accountId:string}){
           {byParent(null).map(c=>node(c))}
           {collections.filter(c=>c.parent_id&&!collections.some(p=>p.id===c.parent_id)).map(c=>node(c))}
         </div>:<div className="nb-empty">Nenhum Caderno. Clique em + para criar o primeiro.</div>}
-      {collectionsQuery.data?.next_cursor&&<div className="nb-side-hint">Há mais coleções no servidor; a paginação completa está pendente.</div>}
-    </div>
-    <div className="nb-resizer" title="Arraste para redimensionar a árvore" onMouseDown={e=>beginResize("tree",e)}/>
+      {collectionsQuery.data?.next_cursor&&<div className="nb-side-hint">A árvore excede o limite atual de 2.000 registros. Algumas coleções não estão visíveis.</div>}
+    </div>}
+    {treeOpen&&<div className="nb-resizer" title="Arraste para redimensionar a árvore"
+      onMouseDown={e=>beginResize("tree",e)}/>}
     <div className="nb-editor">
       {error!=null&&<ErrorNotice error={error}/>}
       {!selected?<div className="nb-empty nb-editor-empty">Selecione uma nota na árvore à esquerda.</div>
@@ -226,26 +310,37 @@ export function NotebooksView({ws,accountId}:{ws:string;accountId:string}){
           <button type="button" className="nb-icon-btn nb-icon-danger" title="Excluir nota"
             onClick={()=>void deleteNote(selected)}><Trash2 size={14}/></button>
         </div>
-        <div className="nb-toolbar desktop-notebook-toolbar">
-          <button type="button" title="Negrito" onClick={()=>wrapSelected("**")}><Bold size={14}/></button>
-          <button type="button" title="Itálico" onClick={()=>wrapSelected("*")}><Italic size={14}/></button>
-          <button type="button" title="Sublinhado — editor rico pendente" disabled><Underline size={14}/></button>
-          <button type="button" title="Realce — editor rico pendente" disabled><Highlighter size={14}/></button>
+        <div className="nb-toolbar desktop-notebook-toolbar"
+          onMouseDown={event=>{if((event.target as HTMLElement).closest("button"))event.preventDefault()}}>
+          <button type="button" title="Negrito" aria-label="Negrito"
+            aria-pressed={!!formatting.bold} onClick={()=>exec("bold")}><Bold size={16}/></button>
+          <button type="button" title="Itálico" aria-label="Itálico"
+            aria-pressed={!!formatting.italic} onClick={()=>exec("italic")}><Italic size={16}/></button>
+          <button type="button" title="Sublinhado" aria-label="Sublinhado"
+            aria-pressed={!!formatting.underline} onClick={()=>exec("underline")}><Underline size={16}/></button>
+          <button type="button" title="Realce" aria-label="Realce"
+            aria-pressed={!!formatting.hiliteColor} onClick={()=>exec("hiliteColor","#fef08a")}>
+            <Highlighter size={16}/></button>
           <span className="nb-toolbar-sep"/>
-          <button type="button" title="Título H2" onClick={()=>wrapSelected("## ","",true)}><Heading2 size={14}/></button>
-          <button type="button" title="Parágrafo" disabled><Pilcrow size={14}/></button>
+          <button type="button" title="Título H2" aria-label="Título H2"
+            aria-pressed={!!formatting.heading} onClick={()=>exec("formatBlock","H2")}><Heading2 size={16}/></button>
+          <button type="button" title="Parágrafo" aria-label="Parágrafo"
+            onClick={()=>exec("formatBlock","P")}><Pilcrow size={16}/></button>
           <span className="nb-toolbar-sep"/>
-          <button type="button" title="Lista com marcadores" onClick={()=>wrapSelected("- ","",true)}><List size={14}/></button>
-          <button type="button" title="Lista numerada" onClick={()=>wrapSelected("1. ","",true)}><ListOrdered size={14}/></button>
+          <button type="button" title="Lista com marcadores" aria-label="Lista com marcadores"
+            aria-pressed={!!formatting.insertUnorderedList} onClick={()=>exec("insertUnorderedList")}>
+            <List size={16}/></button>
+          <button type="button" title="Lista numerada" aria-label="Lista numerada"
+            aria-pressed={!!formatting.insertOrderedList} onClick={()=>exec("insertOrderedList")}>
+            <ListOrdered size={16}/></button>
           <span className="nb-toolbar-sep"/>
-          <button type="button" className="desktop-save-version-btn" title="Versões persistidas ainda não disponíveis" disabled>
-            <History size={14}/> Salvar versão</button>
+          <button type="button" className="desktop-save-version-btn" title="Salvar versão"
+            disabled={busy} onClick={()=>void saveVersion()}>
+            <History size={15}/> Salvar versão</button>
         </div>
         <div className="nb-editor-row">
-          {richMode&&body.trim()
-            ?<RichNoteView body={body} onEdit={()=>{setRichMode(false);window.setTimeout(()=>editor.current?.focus(),0)}}/>
-            :<textarea ref={editor} aria-label="Editor da nota" className="nb-note-body-rich desktop-note-textarea"
-              value={body} maxLength={500000} onChange={e=>{setBody(e.currentTarget.value);setSaved(false)}}/>}
+          <RichTextEditor key={selected.id} initial={selected.body}
+            editorRef={editor} onChange={text=>{setBody(text);setSaved(false)}}/>
           {panelOpen&&<div className="nb-resizer" title="Arraste para redimensionar painel" onMouseDown={e=>beginResize("panel",e)}/>}
           {panelOpen&&<div className="nb-side-panel" style={{width:panelWidth,flex:`0 0 ${panelWidth}px`}}>
             <div className="nb-side-tabs">{TABS.map(({id,title,icon:Icon})=>
@@ -275,18 +370,36 @@ export function NotebooksView({ws,accountId}:{ws:string;accountId:string}){
                   <strong>{a.title}</strong><span>{a.body}</span></article>)}
               </>}
               {panelTab==="links"&&<>
-                <div className="desktop-link-choice"><select aria-label="Escolher uma nota para ligar" disabled>
-                  <option>Escolher uma nota...</option>
-                  {notes.filter(n=>n.id!==selected.id).map(n=><option key={n.id} value={n.id}>{n.title}</option>)}
-                </select><button type="button" disabled>Ligar</button></div>
+                <div className="desktop-link-choice">
+                  <select aria-label="Escolher uma nota para ligar" value={linkTarget}
+                    onChange={e=>setLinkTarget(e.target.value)}>
+                    <option value="">Escolher uma nota...</option>
+                    {notes.filter(n=>n.id!==selected.id).map(n=><option key={n.id} value={n.id}>{n.title}</option>)}
+                  </select>
+                  <button type="button" disabled={!linkTarget||busy}
+                    onClick={()=>void createAux("notebook.link",idIn(notes,linkTarget)?.title??"Nota vinculada",
+                      linkTarget,{target_id:linkTarget})}>Ligar</button>
+                </div>
                 <h4 className="desktop-side-subheading">ESTA NOTA LIGA PARA</h4>
-                <p className="nb-side-hint">Sem ligações ainda.</p>
+                {links.data?.items.length?links.data.items.map(link=>
+                  <button type="button" className="secondary" key={link.id}
+                    onClick={()=>setSelectedNoteId(String(link.attributes.target_id??link.body))}>
+                    {link.title}</button>):<p className="nb-side-hint">Sem ligações ainda.</p>}
                 <h4 className="desktop-side-subheading">NOTAS QUE LIGAM PARA ESTA (BACKLINKS)</h4>
-                <p className="nb-side-hint">Sem ligações ainda.</p>
+                {allLinks.data?.items.filter(link=>link.attributes.target_id===selected.id).length
+                  ?allLinks.data!.items.filter(link=>link.attributes.target_id===selected.id).map(link=>
+                    <button className="secondary" type="button" key={link.id}
+                      onClick={()=>setSelectedNoteId(link.source_id)}>
+                      {idIn(notes,link.source_id??"")?.title??"Nota de origem"}</button>)
+                  :<p className="nb-side-hint">Sem ligações ainda.</p>}
               </>}
               {panelTab==="glossary"&&<>
-                <input aria-label="Nova palavra-chave" placeholder="Nova palavra-chave" disabled/>
-                <button type="button" disabled><Tag size={13}/> Adicionar</button>
+                <input aria-label="Nova palavra-chave" placeholder="Nova palavra-chave"
+                  value={keyword} onChange={e=>setKeyword(e.target.value)} />
+                <button type="button" disabled={!keyword.trim()||busy}
+                  onClick={()=>void createAux("notebook.keyword",keyword.trim(),keyword.trim())}>
+                  <Tag size={13}/> Adicionar</button>
+                {keywords.data?.items.map(item=><span key={item.id} className="badge">{item.title}</span>)}
                 <div className="desktop-glossary-header"><input aria-label="Termo" value={glossTerm}
                   placeholder="Termo" onChange={e=>setGlossTerm(e.currentTarget.value)}/>
                   <button type="button" className="secondary" disabled title="Consulta de dicionário ainda não disponível">
@@ -301,30 +414,46 @@ export function NotebooksView({ws,accountId}:{ws:string;accountId:string}){
                   <p className="nb-side-hint">Ainda não há entradas de glossário nesta nota.</p>}
               </>}
               {panelTab==="export"&&<>
-                <p className="nb-side-hint">Escolha as camadas a incluir:</p>
-                {["Corpo da nota","Anotações","Referências","Glossário e palavras-chave","Ligações entre notas","Proveniência (transcript/prévia)"].map((x,i)=>
-                  <label key={x} className="desktop-export-check">
-                    <input type="checkbox" defaultChecked={i===0} disabled={i!==0}/>{x}</label>)}
-                <div className="desktop-export-box"><strong><FileText size={15}/> Exportar (.zip)</strong>
-                  <p>Gera um pacote com as camadas escolhidas e pergunta onde guardar:</p>
-                  <ul><li>Um .md com o conteúdo exato da nota</li>
-                      <li>Um .docx formatado</li>
-                      <li>Um prompt em .md pronto para outra ferramenta de IA</li></ul>
-                  <button type="button" onClick={exportMarkdown}><Download size={14}/> Exportar .md</button>
-                  <small>O pacote ZIP/DOCX ainda não está implementado no Web.</small>
+                <p className="nb-side-hint">Escolha as camadas a incluir no pacote:</p>
+                {([
+                  ["body","Corpo da nota"],["annotations","Anotações"],
+                  ["references","Referências"],["glossary","Glossário"],
+                  ["links","Ligações entre notas"],["provenance","Proveniência (transcript/prévia)"],
+                ] as const).map(([key,label])=>
+                  <label key={key} className="desktop-export-check">
+                    <input type="checkbox" checked={exportLayers[key]}
+                      onChange={e=>setExportLayers(old=>({...old,[key]:e.target.checked}))}/>
+                    {label}</label>)}
+                <div className="desktop-export-box">
+                  <strong><FileText size={15}/> Exportar pacote (.zip)</strong>
+                  <p>Inclui as camadas selecionadas. O documento principal contém um .docx formatado, um .md e um prompt para IA.</p>
+                  <button type="button" disabled={exportBusy||!Object.values(exportLayers).some(Boolean)}
+                    onClick={()=>void exportZip()}><Download size={14}/>
+                    {exportBusy?"Preparando ZIP…":"Exportar .zip"}</button>
+                  <button type="button" disabled={exportBusy||!exportLayers.body}
+                    onClick={exportMarkdown}><Download size={14}/> Exportar somente .md</button>
+                  <small>O navegador salvará o pacote na pasta de downloads configurada.</small>
+                  {exportError&&<p role="alert" className="key-warn">{exportError}</p>}
                 </div>
               </>}
               {panelTab==="versions"&&<>
-                <p className="nb-side-hint">Ainda não há versões guardadas desta nota.</p>
                 <p className="nb-side-hint">Revisão atual na API: {selected.revision}.</p>
+                {restoringVersion&&<p className="nb-side-hint">Versão carregada no editor. Clique em Salvar nota para substituir o conteúdo atual; o histórico permanece preservado.</p>}
+                {versions.data?.items.length?versions.data.items.map(version=>
+                  <button key={version.id} type="button" className="secondary nb-version-item"
+                    onClick={()=>restoreVersion(version)}>
+                    {version.title} · {new Date(version.created_ms).toLocaleString("pt-BR")}
+                    · revisão {String(version.attributes.note_revision??"—")}
+                  </button>):
+                  <p className="nb-side-hint">Nenhuma versão guardada. Use Salvar versão na barra.</p>}
               </>}
             </div>
           </div>}
         </div>
-        {!richMode&&<div className="desktop-note-bottom">
+        <div className="desktop-note-bottom">
           <button type="submit" disabled={busy}>{busy?"Salvando…":"Salvar nota"}</button>
           <span className="muted">{saved?"Alterações guardadas":`Revisão ${draftRevision??selected.revision}`}</span>
-        </div>}
+        </div>
       </form>}
       {notesQuery.error&&<ErrorNotice error={notesQuery.error}/>}
     </div>

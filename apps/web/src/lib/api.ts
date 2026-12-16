@@ -2,7 +2,8 @@
 export type Kind =
   | "transcript.raw" | "transcript.clean" | "document.preview"
   | "notebook.collection" | "notebook.note" | "notebook.annotation"
-  | "notebook.reference" | "notebook.keyword" | "notebook.glossary";
+  | "notebook.reference" | "notebook.keyword" | "notebook.glossary"
+  | "notebook.link" | "notebook.version";
 
 export type Entity = {
   id: string; workspace_id: string; kind: Kind; title: string; body: string;
@@ -16,7 +17,9 @@ export type AuthSession = { user: Identity; csrf: string; workspaces: Workspace[
 export type WorkspaceSummary = {
   transcriptions_total:number; clean_total:number; notebooks_total:number; notes_total:number;
   cost_total:number|null; audio_processed_seconds:number|null;
-  avg_processing_seconds:number|null; by_engine:unknown[];
+  avg_processing_seconds:number|null;
+  by_engine:Array<{engine:string;transcriptions:number;cost_total:number|null;
+    audio_processed_seconds:number|null;avg_processing_seconds:number|null}>;
 };
 export type Page = { items: Entity[]; next_cursor: string | null };
 export type Delta = { changes: Array<{ seq: number; operation: string; entity: Entity; revision: number }>; next_cursor: number; has_more: boolean };
@@ -47,27 +50,53 @@ export class ApiError extends Error {
   }
 }
 
+let csrfRefresh:Promise<string>|null=null;
+async function refreshCsrf():Promise<string>{
+  // Vite HMR can reload this module while App keeps the authenticated
+  // React session. Always recover CSRF from the actual HttpOnly session.
+  if(!csrfRefresh){
+    csrfRefresh=fetch("/api/v1/auth/me",{
+      credentials:"include",cache:"no-store",redirect:"error",
+    }).then(async response=>{
+      if(!response.ok)throw new ApiError(response.status,await response.json().catch(()=>({})));
+      const data=await response.json() as AuthSession;
+      if(!data.csrf)throw new ApiError(401,{detail:"Sessão sem proteção CSRF."});
+      csrf=data.csrf;
+      return csrf;
+    }).finally(()=>{csrfRefresh=null});
+  }
+  return csrfRefresh;
+}
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
-  if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", init.body instanceof Blob ? (init.body.type || "application/octet-stream") : "application/json");
-  if (init.method && init.method !== "GET" && csrf && path !== "/auth/login" && path !== "/auth/register") {
-    headers.set("X-CSRF-Token", csrf);
+  const method=(init.method??"GET").toUpperCase();
+  const modifying=method!=="GET"&&method!=="HEAD"&&
+    path!=="/auth/login"&&path!=="/auth/register";
+  if(modifying&&!csrf)await refreshCsrf();
+  for(let attempt=0;attempt<2;attempt++){
+    const headers=new Headers(init.headers);
+    if(init.body&&!headers.has("Content-Type"))
+      headers.set("Content-Type",init.body instanceof Blob
+        ?(init.body.type||"application/octet-stream"):"application/json");
+    if(modifying&&csrf)headers.set("X-CSRF-Token",csrf);
+    let response:Response;
+    try{
+      response=await fetch("/api/v1"+path,{
+        ...init,headers,credentials:"include",cache:"no-store",redirect:"error",
+      });
+    }catch{
+      throw new ApiError(0,{detail:"Não foi possível conectar à API. Verifique o servidor e sua conexão."});
+    }
+    const data:unknown=await response.json().catch(()=>({}));
+    if(response.ok)return data as T;
+    const detail=typeof data==="object"&&data!==null&&"detail" in data
+      ?String((data as {detail:unknown}).detail):"";
+    if(modifying&&response.status===403&&detail==="Token anti-CSRF ausente ou inválido"&&attempt===0){
+      await refreshCsrf();
+      continue; // Server rejected the first attempt before any mutation.
+    }
+    throw new ApiError(response.status,data);
   }
-  let response: Response;
-  try {
-    response = await fetch("/api/v1" + path, {
-      ...init,
-      headers,
-      credentials: "include",
-      cache: "no-store",
-      redirect: "error",
-    });
-  } catch {
-    throw new ApiError(0, { detail: "Não foi possível conectar à API. Verifique o servidor e sua conexão." });
-  }
-  const data: unknown = await response.json().catch(() => ({}));
-  if (!response.ok) throw new ApiError(response.status, data);
-  return data as T;
+  throw new ApiError(403,{detail:"Não foi possível validar sua sessão."});
 }
 
 export const webApi = {
@@ -82,6 +111,23 @@ export const webApi = {
     const qs = new URLSearchParams();
     Object.entries(options).forEach(([k, v]) => { if (v !== undefined && v !== "") qs.set(k, String(v)); });
     return request<Page>(`/workspaces/${encodeURIComponent(ws)}/entities?${qs.toString()}`);
+  },
+  listAll: async (ws: string, kind: Kind, maxPages=40):Promise<Page> => {
+    const items:Entity[]=[];
+    let cursor:string|null=null;
+    const seen=new Set<string>();
+    for(let n=0;n<maxPages;n++){
+      const qs=new URLSearchParams({kind,limit:"50"});
+      if(cursor)qs.set("cursor",cursor);
+      const page=await request<Page>(`/workspaces/${encodeURIComponent(ws)}/entities?${qs}`);
+      items.push(...page.items);
+      if(!page.next_cursor)return {items,next_cursor:null};
+      if(seen.has(page.next_cursor))
+        throw new ApiError(500,{detail:"Paginação repetida; não foi possível carregar a árvore."});
+      seen.add(page.next_cursor);
+      cursor=page.next_cursor;
+    }
+    return {items,next_cursor:cursor};
   },
   read: (ws: string, id: string) => request<Entity>(`/workspaces/${encodeURIComponent(ws)}/entities/${encodeURIComponent(id)}`),
   create: (ws: string, payload: { kind: Kind; title: string; body: string; source_id?: string | null;
@@ -108,13 +154,38 @@ export const webApi = {
     request<{name:string;ready:boolean}>(`/workspaces/${encodeURIComponent(ws)}/localfirst/credential`,{
       method:"POST",body:JSON.stringify({name,secret})
     }),
-  transcribe: (ws: string, file: File, model: string, destination?: string) =>
-    request<Entity>(`/workspaces/${encodeURIComponent(ws)}/processing/transcribe?model=${encodeURIComponent(model)}`, {
-      method:"POST",body:file,headers:{
-        "X-File-Name":encodeURIComponent(file.name),
-        ...(destination?{"X-Local-Destination":encodeURIComponent(destination)}:{}),
-        "X-Consent-Cloud":"yes","X-Operation-Id":crypto.randomUUID()
-      }
+  transcribe: (ws: string, file: File, model: string, destination?: string,
+      progress?: {onUploadProgress?: (percent:number)=>void;onUploaded?: ()=>void}) =>
+    new Promise<Entity>((resolve,reject)=>{
+      // Native upload progress events enable the original Desktop's stage UI.
+      // The backend owns submission/transcription; percentages are upload-only.
+      const xhr=new XMLHttpRequest();
+      xhr.open("POST","/api/v1/workspaces/"+encodeURIComponent(ws)+
+        "/processing/transcribe?model="+encodeURIComponent(model));
+      xhr.withCredentials=true;
+      xhr.responseType="json";
+      xhr.setRequestHeader("X-File-Name",encodeURIComponent(file.name));
+      if(destination)xhr.setRequestHeader("X-Local-Destination",encodeURIComponent(destination));
+      xhr.setRequestHeader("X-Consent-Cloud","yes");
+      xhr.setRequestHeader("X-Operation-Id",crypto.randomUUID());
+      if(csrf)xhr.setRequestHeader("X-CSRF-Token",csrf);
+      xhr.setRequestHeader("Content-Type",file.type||"application/octet-stream");
+      xhr.upload.onprogress=event=>{
+        if(event.lengthComputable&&event.total)
+          progress?.onUploadProgress?.(Math.round(100*event.loaded/event.total));
+      };
+      xhr.upload.onload=()=>progress?.onUploaded?.();
+      xhr.onerror=()=>reject(new ApiError(0,{detail:"Falha ao enviar o arquivo para a API local."}));
+      xhr.onabort=()=>reject(new ApiError(0,{detail:"Envio cancelado."}));
+      xhr.onload=()=>{
+        let body:unknown=xhr.response;
+        if(!body||typeof body!=="object"){
+          try{body=JSON.parse(xhr.responseText)}catch{body={}}
+        }
+        if(xhr.status>=200&&xhr.status<300)resolve(body as Entity);
+        else reject(new ApiError(xhr.status,body));
+      };
+      xhr.send(file);
     }),
   transcribeUrl: (ws: string, url: string, title: string) => request<Entity>(`/workspaces/${encodeURIComponent(ws)}/processing/transcribe-url`,{
     method:'POST',body:JSON.stringify({url,title,operation_id:crypto.randomUUID(),confirm_cloud:true})

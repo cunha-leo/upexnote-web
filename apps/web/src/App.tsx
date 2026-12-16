@@ -36,6 +36,7 @@ export default function App(){
   const [back,setBack]=useState<View[]>([]);
   const [forward,setForward]=useState<View[]>([]);
   const [logoutError,setLogoutError]=useState<unknown>(null);
+  const [libraryRequest,setLibraryRequest]=useState<{id:string;preview:boolean;nonce:number}|null>(null);
   const workspace=session?.workspaces[0];
 
   useEffect(()=>{
@@ -86,6 +87,10 @@ export default function App(){
     if(view===next)return;
     setBack(x=>[...x,view]);setForward([]);setView(next);
     location.hash=next;
+  }
+  function openTranscript(id:string,preview:boolean){
+    setLibraryRequest({id,preview,nonce:Date.now()});
+    navTo("library");
   }
   function goBack(){
     if(!back.length)return;
@@ -174,10 +179,13 @@ export default function App(){
         <div className="body desktop-parity-body">
           {logoutError!=null&&<ErrorNotice error={logoutError}/>}
           <div className={"view-pane"+(view==="transcribe"?"":" hidden")}>
-            <TranscribeView ws={workspace.id} accountId={session.user.id} onLibrary={()=>navTo("library")}/>
+            <TranscribeView ws={workspace.id} accountId={session.user.id}
+              onOpenTranscript={openTranscript}/>
           </div>
           <div className={"view-pane"+(view==="library"?"":" hidden")}>
-            <LibraryView ws={workspace.id} accountId={session.user.id} onNotebook={()=>navTo("notebooks")}/>
+            <LibraryView ws={workspace.id} accountId={session.user.id}
+              onNotebook={()=>navTo("notebooks")} openRequest={libraryRequest}
+              onOpenRequestHandled={()=>setLibraryRequest(null)}/>
           </div>
           <div className={"view-pane"+(view==="notebooks"?"":" hidden")}>
             <NotebooksView ws={workspace.id} accountId={session.user.id}/>

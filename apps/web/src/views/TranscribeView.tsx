@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Link2 } from "lucide-react";
+import { Eye, FileText, LibraryBig, Link2 } from "lucide-react";
 import { ErrorNotice } from "../components/Feedback";
-import { webApi } from "../lib/api";
+import { webApi, type Entity } from "../lib/api";
 
 const ENGINE_MODELS:Record<string,string[]>={
   AssemblyAI:["AssemblyAI Universal-3.5 Pro (recomendado)","AssemblyAI STT-3.7 (benchmark pendente)"],
@@ -14,30 +14,59 @@ const ENGINE_MODELS:Record<string,string[]>={
  * produção fica bloqueada enquanto a política de transporte não for atendida.
  * RAW importado ou transcrito permanece na Biblioteca, sem arquivo original.
  */
-export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:string;onLibrary:()=>void}){
+export function TranscribeView({ws,accountId,onOpenTranscript}:{
+  ws:string;accountId:string;
+  onOpenTranscript:(id:string,preview:boolean)=>void
+}){
   const client=useQueryClient();
   const mediaPicker=useRef<HTMLInputElement>(null);
+  const transcriptRef=useRef<HTMLPreElement>(null);
   const [mediaName,setMediaName]=useState("");
   const [destinationPath,setDestinationPath]=useState("");
   const [selectingDestination,setSelectingDestination]=useState(false);
   const [destinationNotice,setDestinationNotice]=useState("");
   const [mediaFile,setMediaFile]=useState<File|null>(null);
-  const [cloudConsent,setCloudConsent]=useState(false);
+  const [stage,setStage]=useState(0);
+  const [elapsed,setElapsed]=useState(0);
+  const [status,setStatus]=useState("");
+  const [result,setResult]=useState<{raw:Entity;cleanText:string}|null>(null);
+  const [copied,setCopied]=useState(false);
   const processing=useQuery({queryKey:["processing-capabilities",accountId,ws],queryFn:()=>webApi.processingCapabilities(ws)});
   const [videoUrl,setVideoUrl]=useState("");
   const [urlNotice,setUrlNotice]=useState(false);
-  const [urlConsent,setUrlConsent]=useState(false);
-  const [provider,setProvider]=useState("OpenAI");
+   const [provider,setProvider]=useState("OpenAI");
   const [model,setModel]=useState("gpt-4o-transcribe");
    const [busy,setBusy]=useState(false);
   const [error,setError]=useState<unknown>(null);
-  const [saved,setSaved]=useState(false);
-  const [successMessage,setSuccessMessage]=useState("");
+
   const localMode=!!processing.data?.localfirst_ready;
   const localEngines=processing.data?.localfirst_engines??[];
   const selectedEngine=localEngines.find(x=>x.id===model);
   const maxBytes=processing.data?.max_media_bytes??12*1024*1024;
   const providerNames=[...new Set(localEngines.map(x=>x.provider))];
+  const attributes=result?.raw.attributes;
+  const duration=typeof attributes?.duration_s==="number"
+    ?(attributes.duration_s<60?Math.round(attributes.duration_s)+" s":
+      Math.floor(attributes.duration_s/60)+" min "+Math.round(attributes.duration_s%60)+" s"):"—";
+  const elapsedText=String(Math.floor(elapsed/60)).padStart(2,"0")+":"+
+    String(elapsed%60).padStart(2,"0");
+  useEffect(()=>{
+    if(!busy)return;
+    const started=Date.now();
+    setElapsed(0);
+    const timer=window.setInterval(()=>setElapsed(Math.floor((Date.now()-started)/1000)),1000);
+    return()=>window.clearInterval(timer);
+  },[busy]);
+  async function finish(raw:Entity){
+    const clean=await webApi.list(ws,{kind:"transcript.clean",source_id:raw.id,limit:10}).catch(()=>null);
+    setResult({raw,cleanText:clean?.items[0]?.body??raw.body});
+    setStage(4);setStatus("Transcrição concluída");
+    await client.invalidateQueries({queryKey:["entities",accountId,ws]});
+  }
+  function reset(){
+    setResult(null);setMediaFile(null);setMediaName("");setDestinationPath("");
+    setStatus("");setStage(0);setElapsed(0);setError(null);setCopied(false);
+  }
 
   useEffect(()=>{
     if(!processing.data?.localfirst_ready)return;
@@ -60,32 +89,27 @@ export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:str
     }finally{setSelectingDestination(false)}
   }
   async function transcribeUrl(){
-    if(busy||!urlConsent||!processing.data?.url_transcription_ready)return;
-    setBusy(true);setSaved(false);setError(null);
+    if(busy||!processing.data?.url_transcription_ready)return;
+    setBusy(true);setResult(null);setError(null);setStage(3);
+    setStatus("A transcrever a mídia pública…");
     try{
       const name=new URL(videoUrl).pathname.split("/").at(-1)?.split("?")[0]||"Mídia pública";
-      await webApi.transcribeUrl(ws,videoUrl,("Mídia pública — "+name).slice(0,260));
-      await client.invalidateQueries({queryKey:["entities",accountId,ws]});
-      setSaved(true);setSuccessMessage("Transcrição por URL salva na Biblioteca.");
-      setVideoUrl("");setUrlConsent(false);setUrlNotice(false);
-    }catch(e){setError(e)}finally{setBusy(false)}
+      const raw=await webApi.transcribeUrl(ws,videoUrl,("Mídia pública — "+name).slice(0,260));
+      await finish(raw);
+      setVideoUrl("");setUrlNotice(false);
+    }catch(e){setError(e);setStage(0);setStatus("")}finally{setBusy(false)}
   }
-   async function submitMedia(){
-    if(!mediaFile||!cloudConsent||busy)return;
-    setBusy(true);setError(null);setSaved(false);
+  async function submitMedia(){
+    if(!mediaFile||busy)return;
+    setBusy(true);setError(null);setResult(null);setCopied(false);
+    setStage(1);setStatus("A enviar o ficheiro…");
     try{
-      const chosen=destinationPath.trim();
-      await webApi.transcribe(ws,mediaFile,model,chosen||undefined);
-      await client.invalidateQueries({queryKey:["entities",accountId,ws]});
-      setSaved(true);setMediaFile(null);setMediaName("");setCloudConsent(false);
-      setSuccessMessage(localMode
-        ?"Transcrição concluída: RAW e CLEAN salvos na pasta e na Biblioteca."
-        :"Transcrição salva na Biblioteca.");
-      setDestinationNotice(localMode?(chosen
-        ?"RAW e CLEAN gravados diretamente na pasta escolhida."
-        :"RAW e CLEAN gravados na pasta padrão do Local First ou no destino de contingência, se necessário."):"");
-      setDestinationPath("");
-    }catch(e){setError(e)}finally{setBusy(false)}
+      const raw=await webApi.transcribe(ws,mediaFile,model,destinationPath.trim()||undefined,{
+        onUploadProgress:percent=>setStatus("A enviar o ficheiro… "+percent+"%"),
+        onUploaded:()=>{setStage(3);setStatus("A transcrever na nuvem…")}
+      });
+      await finish(raw);
+    }catch(e){setError(e);setStage(0);setStatus("")}finally{setBusy(false)}
   }
    return <div className="desktop-transcribe">
     <section className="card">
@@ -99,7 +123,7 @@ export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:str
           <input ref={mediaPicker} type="file" accept="audio/*,video/*" hidden
             onChange={e=>{
               const file=e.currentTarget.files?.[0];
-              if(file){setMediaName(file.name);setMediaFile(file);setSaved(false);setCloudConsent(false)}e.currentTarget.value="";
+              if(file){setMediaName(file.name);setMediaFile(file);setResult(null);setError(null)}e.currentTarget.value="";
             }}/>
         </div>
       </div>
@@ -108,15 +132,15 @@ export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:str
           <strong>Importar por URL</strong><span className="url-ingest-pill">Mídia pública direta</span></div>
         <p className="engine-info">Cole uma URL HTTPS direta para arquivo público com fala (.mp4, .mp3, .wav, .m4a). Links de páginas YouTube não são arquivos diretos.</p>
         <div className="row url-ingest-row">
-          <input value={videoUrl} onChange={e=>{setVideoUrl(e.currentTarget.value);setUrlNotice(false);setUrlConsent(false)}}
+          <input value={videoUrl} onChange={e=>{setVideoUrl(e.currentTarget.value);setUrlNotice(false)}}
             placeholder="https://.../arquivo-com-fala.mp4" aria-label="Endereço HTTPS direto do áudio ou vídeo"/>
           <button type="button" className="secondary" disabled={!videoUrl.trim()}
             onClick={()=>setUrlNotice(true)}>Analisar link</button>
         </div>
         {urlNotice&&<div className="engine-info" role="status">Use um link direto de arquivo público. O link será enviado ao AssemblyAI somente após autorização explícita; a mídia não atravessa a VPS.</div>}
         <div className="engine-info">Transcrição direta por URL: {processing.data?.url_transcription_ready?"provedor configurado.":"indisponível até configurar AssemblyAI e aviso de custo no servidor."}</div>
-        {videoUrl.trim()&&<label className="engine-info"><input type="checkbox" checked={urlConsent} onChange={e=>setUrlConsent(e.target.checked)}/> Autorizo que AssemblyAI acesse esta mídia pública para transcrever, sujeito a custo externo. Confirmo que posso utilizar este conteúdo.</label>}
-        <div className="row"><button type="button" disabled={busy||!urlConsent||!processing.data?.url_transcription_ready||!videoUrl.trim()}
+        {videoUrl.trim()&&<div className="engine-info">Ao clicar em Transcrever URL, o motor acessará a mídia pública indicada. O provedor poderá cobrar pela transcrição.</div>}
+        <div className="row"><button type="button" disabled={busy||!processing.data?.url_transcription_ready||!videoUrl.trim()}
           onClick={()=>void transcribeUrl()}>{busy?"Transcrevendo URL…":"Transcrever URL"}</button></div>
       </div>
       <div className="field">
@@ -162,15 +186,71 @@ export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:str
            :"Transcrição indisponível: o backend não possui credencial ativa."}</div>
       </div>
       <div className="engine-info">{processing.data?.cost_notice??"Consulte o custo informado pelo provedor antes de enviar dados."}</div>
-      {mediaFile&&<label className="engine-info"><input type="checkbox" checked={cloudConsent} onChange={e=>setCloudConsent(e.target.checked)}/> Autorizo o processamento deste arquivo pelo motor {localMode?(selectedEngine?.label??"selecionado"):"OpenAI"} e sua eventual cobrança. {localMode?"O arquivo é lido apenas pelo backend local do meu computador; não passa pela VPS.":"O arquivo não será armazenado na VPS."} Limite: {Math.round(maxBytes/(1024*1024))} MB.</label>}
       <div className="row wrap desktop-transcribe-actions">
-        <button type="button" onClick={()=>void submitMedia()} disabled={busy||selectingDestination||!mediaFile||!cloudConsent||!(localMode?selectedEngine?.ready:(provider==="OpenAI"&&processing.data?.openai_ready&&processing.data?.media_proxy_enabled))||mediaFile.size>maxBytes}>{busy?"Transcrevendo…":"Transcrever"}</button>
+        <button type="button" onClick={()=>void submitMedia()}
+          disabled={busy||selectingDestination||!mediaFile||
+            !(localMode?selectedEngine?.ready:(provider==="OpenAI"&&processing.data?.openai_ready&&processing.data?.media_proxy_enabled))||
+            mediaFile.size>maxBytes}>
+          {busy?"A transcrever…":"Transcrever"}</button>
+        {!busy&&(result||status)&&<button className="secondary" type="button" onClick={reset}>Novo</button>}
+        {busy&&<div className="status" role="status">
+          <span className="spinner"/><span>{status}</span>
+          <span className="elapsed">decorrido {elapsedText}</span>
+        </div>}
+        {!busy&&status&&<div className="status">{status}</div>}
       </div>
-      {saved&&<div className="web-success" role="status">
-        <CheckCircle2 size={15}/> {successMessage}
-        <button className="secondary" onClick={onLibrary}>Abrir Biblioteca</button>
+      {busy&&<div className="stepper" aria-label="Etapas de transcrição">
+        {["Enviar","Submeter","Transcrever","Finalizar"].map((name,i)=>{
+          const step=i+1;
+          return <div key={step} className={"step"+(stage>step?" done":"")+(stage===step?" active":"")}>
+            <span className="dot"/><span className="step-label">{name}</span>
+          </div>;
+        })}
       </div>}
-       {error!=null&&<ErrorNotice error={error}/>}
+      {error!=null&&<ErrorNotice error={error}/>}
     </section>
+    {result&&<section className="card post-transcription-panel">
+      <div className="post-transcription-head">
+        <div>
+          <span className="preview-kicker">TRANSCRIÇÃO CONCLUÍDA</span>
+          <h2>SEU TRANSCRIPT ESTÁ PRONTO</h2>
+          <p>Leia agora, crie uma prévia organizada ou continue mais tarde pela Biblioteca.</p>
+        </div>
+        <span className="badge ok">✓ Validação OK</span>
+      </div>
+      <div className="post-transcription-actions">
+        <button type="button" className="secondary"
+          onClick={()=>transcriptRef.current?.scrollIntoView({behavior:"smooth",block:"start"})}>
+          <Eye size={16}/> Ver transcript
+        </button>
+        <button type="button" onClick={()=>onOpenTranscript(result.raw.id,true)}>
+          <FileText size={16}/> Criar prévia
+        </button>
+        <button type="button" className="secondary" onClick={()=>onOpenTranscript(result.raw.id,false)}>
+          <LibraryBig size={16}/> Continuar pela Biblioteca
+        </button>
+      </div>
+    </section>}
+    {result&&<section className="card">
+      <div className="result-head">
+        <h2 style={{margin:0}}>RESULTADO</h2>
+        <span className="badge ok">✓ Validação OK</span>
+        {typeof attributes?.language==="string"&&<span className="badge">idioma: {attributes.language}</span>}
+        {typeof attributes?.cost_usd==="number"&&<span className="badge">{"~$"+attributes.cost_usd.toFixed(4)}</span>}
+        <span className="badge">{duration}</span>
+        <div className="spacer" style={{flex:1}}/>
+        <button type="button" className="secondary"
+          onClick={()=>void navigator.clipboard.writeText(result.cleanText).then(()=>setCopied(true)).catch(setError)}>
+          {copied?"Copiado":"Copiar tudo"}
+        </button>
+      </div>
+      <pre className="transcript" ref={transcriptRef}>{result.cleanText}</pre>
+      {typeof attributes?.clean_path==="string"&&<div className="muted" style={{marginTop:8}}>
+        Guardado em: {attributes.clean_path}
+      </div>}
+      {typeof attributes?.clean_path!=="string"&&destinationPath&&<div className="muted" style={{marginTop:8}}>
+        Guardado em: {destinationPath}
+      </div>}
+    </section>}
   </div>;
 }

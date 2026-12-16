@@ -35,6 +35,7 @@ ALLOWED_KINDS = {
     "transcript.raw", "transcript.clean", "document.preview",
     "notebook.collection", "notebook.note", "notebook.annotation",
     "notebook.reference", "notebook.keyword", "notebook.glossary",
+    "notebook.link", "notebook.version",
 }
 MEDIA_KEYS = ("audio", "video", "blob", "file_path", "source_path", "local_path",
               "api_key", "api_secret", "credential", "recording", "base64_media")
@@ -388,9 +389,11 @@ def create_app(database_url: str | None = None, session_secret: str | None = Non
             {"origin": "web_localfirst_stt", "provider": result["provider"],
              "engine": result["engine"], "model": result["model"],
              "duration_s": result.get("duration_s"), "cost_usd": result.get("cost_usd"),
+             "processing_s": result.get("processing_s"),
              "language": result.get("language"), "media_persisted": False,
              "local_first_storage": True,
              "storage_fallback": bool(result.get("storage_fallback")),
+             "clean_path": result.get("clean_path"),
              "destination_selected": bool(result.get("destination_selected"))}
             if result else
             {"origin": "web_cloud_stt", "provider": "OpenAI", "engine": model, "media_persisted": False}
@@ -580,14 +583,55 @@ def create_app(database_url: str | None = None, session_secret: str | None = Non
                 .where(Entity.workspace_id == workspace_id, Entity.deleted_ms.is_(None))
                 .group_by(Entity.kind)).all()
         counts = {kind: amount for kind, amount in grouped}
+        # RAW already contains grounded engine/cost/duration metadata from the
+        # original Desktop worker. Aggregate only recorded values, never
+        # estimate missing prices or processing time.
+        by_engine: dict[str, dict] = {}
+        for attrs in db.scalars(select(Entity.attributes).where(
+            Entity.workspace_id == workspace_id, Entity.deleted_ms.is_(None),
+            Entity.kind == "transcript.raw"
+        )).yield_per(200):
+            fields = attrs if isinstance(attrs, dict) else {}
+            label = str(fields.get("engine") or fields.get("provider") or "Sem motor")[:80]
+            stat = by_engine.setdefault(label, {
+                "engine": label, "transcriptions": 0,
+                "cost_sum": 0.0, "cost_count": 0,
+                "duration_sum": 0.0, "duration_count": 0,
+                "processing_sum": 0.0, "processing_count": 0,
+            })
+            stat["transcriptions"] += 1
+            for key, total_key, count_key in (
+                ("cost_usd", "cost_sum", "cost_count"),
+                ("duration_s", "duration_sum", "duration_count"),
+                ("processing_s", "processing_sum", "processing_count"),
+            ):
+                value = fields.get(key)
+                if type(value) in (int, float) and value >= 0 and value < 1e9:
+                    stat[total_key] += value
+                    stat[count_key] += 1
+        totals = list(by_engine.values())
+        costs = [x["cost_sum"] for x in totals if x["cost_count"]]
+        durations = [x["duration_sum"] for x in totals if x["duration_count"]]
+        times = [x for x in totals if x["processing_count"]]
         return {
             "transcriptions_total": counts.get("transcript.raw", 0),
             "clean_total": counts.get("transcript.clean", 0),
             "notebooks_total": counts.get("notebook.collection", 0),
             "notes_total": counts.get("notebook.note", 0),
-            # Ausentes do contrato inicial, nunca inventar métricas.
-            "cost_total": None, "audio_processed_seconds": None,
-            "avg_processing_seconds": None, "by_engine": [],
+            "cost_total": round(sum(costs), 6) if costs else None,
+            "audio_processed_seconds": round(sum(durations), 1) if durations else None,
+            "avg_processing_seconds": (
+                round(sum(x["processing_sum"] for x in times) /
+                      sum(x["processing_count"] for x in times), 1)
+                if times else None
+            ),
+            "by_engine": [{
+                "engine": x["engine"], "transcriptions": x["transcriptions"],
+                "cost_total": round(x["cost_sum"], 6) if x["cost_count"] else None,
+                "audio_processed_seconds": round(x["duration_sum"], 1) if x["duration_count"] else None,
+                "avg_processing_seconds": round(x["processing_sum"] / x["processing_count"], 1)
+                    if x["processing_count"] else None,
+            } for x in sorted(totals, key=lambda x:(-x["transcriptions"], x["engine"]))],
         }
 
     @app.get("/api/v1/workspaces/{workspace_id}/entities")
@@ -653,9 +697,19 @@ def create_app(database_url: str | None = None, session_secret: str | None = Non
             raise HTTPException(422, "Nota deve referenciar uma prévia estruturada")
         if body.kind in {"notebook.note", "notebook.collection"} and parent and parent.kind != "notebook.collection":
             raise HTTPException(422, "O destino da nota deve ser um Caderno")
-        if body.kind in {"notebook.annotation", "notebook.reference", "notebook.glossary"}:
+        if body.kind in {"notebook.annotation", "notebook.reference", "notebook.glossary",
+                         "notebook.keyword", "notebook.link", "notebook.version"}:
             if source is None or source.kind != "notebook.note":
                 raise HTTPException(422, "Elemento de estudo exige nota de origem")
+        if body.kind == "notebook.link":
+            target_id = body.attributes.get("target_id")
+            try:
+                target_uuid = uuid.UUID(str(target_id))
+            except (ValueError, TypeError) as exc:
+                raise HTTPException(422, "Destino da ligação inválido") from exc
+            target = entity_for(db, workspace_id, str(target_uuid))
+            if target.deleted_ms is not None or target.kind != "notebook.note" or target.id == source.id:
+                raise HTTPException(422, "Destino da ligação deve ser outra nota válida")
         op = str(body.operation_id)
         past = prior_change(db, workspace_id, op)
         if past:

@@ -1,12 +1,13 @@
 import { chromium } from "playwright-core";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
+import JSZip from "jszip";
 import { randomUUID } from "node:crypto";
 
 const browser=await chromium.launch({headless:true,
   executablePath:"C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
   args:["--no-sandbox"]});
 await mkdir("qa/results",{recursive:true});
-const page=await browser.newPage({viewport:{width:1478,height:960},deviceScaleFactor:1});
+const page=await browser.newPage({viewport:{width:1478,height:960},deviceScaleFactor:1,acceptDownloads:true});
 const errors=[];const checkpoints=[];
 page.on("pageerror",e=>errors.push(e.message));
 // In visual QA, mock paid providers at the HTTP boundary but persist the
@@ -103,21 +104,21 @@ try {
   await page.locator("input[type=file][accept='audio/*,video/*']").setInputFiles({
     name:"reuniao-sintetica.wav",mimeType:"audio/wav",buffer:Buffer.from("RIFF"+("0".repeat(80)))
   });
-  await page.locator(".desktop-transcribe input[type=checkbox]").first().check();
   await page.locator(".desktop-transcribe").getByRole("button",{name:"Transcrever",exact:true}).click();
-  await page.getByText("Transcrição concluída: RAW e CLEAN salvos na pasta e na Biblioteca.").waitFor();
-  ensure((await page.locator("#desktop-output").inputValue())==="",
-    "One-off folder must clear after transcription");
-  await page.getByRole("button",{name:"Abrir Biblioteca"}).click();
-  await page.getByText("Reunião de demonstração QA").waitFor();
-  await shot("02-biblioteca");
-  await page.locator("button.lib-row").first().click();
-  await page.getByRole("button",{name:"Criar prévia"}).waitFor();
-  await shot("03-detalhe");
+  await page.getByRole("heading",{name:"SEU TRANSCRIPT ESTÁ PRONTO"}).waitFor();
+  ensure((await page.locator("#desktop-output").inputValue())==="C:\\QA\\Pasta escolhida",
+    "Desktop must retain one-off folder until Novo");
+  ensure(await page.locator(".post-transcription-panel").count()===1,
+    "Desktop post-transcription actions missing");
+  ensure(await page.locator(".result-head").count()===1,
+    "In-place transcript result missing");
+  ensure(await page.locator("pre.transcript").innerText()!=="","CLEAN not displayed");
+  await shot("02-transcricao-concluida");
+  await page.getByRole("button",{name:"Ver transcript"}).click();
   await page.getByRole("button",{name:"Criar prévia"}).click();
   await page.getByRole("combobox",{name:"Provedor de formatação"}).waitFor();
+  await shot("03-detalhe");
   await shot("04-compositor-previa");
-  await page.locator(".preview-composer input[type=checkbox]").check();
   await page.getByRole("button",{name:"Gerar prévia",exact:true}).click();
   await page.locator(".desktop-document-blocks").waitFor({timeout:10000});
   ensure(await page.locator(".desktop-document-block").count()>=6,"Document blocks absent");
@@ -145,14 +146,55 @@ try {
   await page.locator(".nb-node-row").first().hover();
   await page.locator(".nb-node-row button[title='Nova nota']").first().click();
   await page.getByRole("textbox",{name:"Título da nota"}).fill("Nota de reunião estruturada");
-  await page.getByRole("textbox",{name:"Editor da nota"}).fill("## Mensagem de encerramento\nResumo do conteúdo sintético de demonstração.\n\n## Conclusão da reunião\n- Primeiro ponto\n- Segundo ponto\n\n## Próximos passos\nContinuar a validação visual.");
+  const editor=page.getByRole("textbox",{name:"Editor visual da nota"});
+  await editor.fill("Mensagem de encerramento\nResumo do conteúdo sintético de demonstração.\nConclusão da reunião\nPrimeiro ponto\nSegundo ponto\nPróximos passos\nContinuar a validação visual.");
   await page.getByRole("button",{name:"Salvar nota"}).click();
-  await page.locator(".desktop-rich-note-view").waitFor();
+  await page.locator(".desktop-word-editor").waitFor();
+  ensure(await editor.count()===1,"Visual editor not rendered");
+  await editor.click();
+  await editor.press("ControlOrMeta+A");
+  await page.getByRole("button",{name:"Negrito"}).click();
+  const richHtml=await page.locator(".desktop-word-editor").evaluate(el=>el.innerHTML);
+  ensure(richHtml.includes("<b>")||richHtml.includes("<strong>"),"Visual bold markup missing");
+  ensure(await page.locator(".desktop-word-editor strong, .desktop-word-editor b").count()>0,
+    "Bold should format rendered text, not add Markdown symbols");
+  await page.getByRole("button",{name:"Salvar nota"}).click();
+  await page.getByRole("button",{name:"Salvar versão"}).click();
+  await page.locator(".nb-side-tabs").getByRole("button",{name:"Versões"}).click();
+  await page.waitForTimeout(700);
+  ensure((await page.locator(".nb-editor [role=alert]").count())===0,"Version save failed");
+  await page.locator(".nb-version-item").first().waitFor({timeout:6000});
+  await page.getByRole("button",{name:"Recolher árvore do Caderno"}).click();
+  ensure(await page.locator(".nb-sidebar").count()===0,"Notebook tree collapse failed");
+  await page.getByRole("button",{name:"Mostrar árvore do Caderno"}).click();
+  ensure(await page.locator(".nb-sidebar").count()===1,"Notebook tree expansion failed");
   await shot("10-caderno-editor-rico");
+  await page.reload();
+  await page.locator(".nb-note-row").filter({hasText:"Nota de reunião estruturada"}).first().click();
+  const reopened=page.getByRole("textbox",{name:"Editor visual da nota"});
+  await reopened.waitFor();
+  ensure(await page.locator(".desktop-word-editor strong, .desktop-word-editor b").count()>0,
+    "Formatted note should persist through full page reload");
+  ensure(!(await reopened.innerText()).includes("**"),
+    "Raw Markdown syntax must not appear in the editable document");
   for(const [name,key] of [["Anotações","11-anotacoes"],["Referências","12-referencias"],["Ligações","13-ligacoes"],["Glossário","14-glossario"],["Exportar","15-exportar"],["Versões","16-versoes"]]){
     await page.locator(".nb-side-tabs").getByRole("button",{name}).click();
     await shot(key);
   }
+  await page.locator(".nb-side-tabs").getByRole("button",{name:"Exportar"}).click();
+  await page.getByRole("checkbox",{name:"Referências",exact:true}).uncheck();
+  const downloadPromise=page.waitForEvent("download",{timeout:25000});
+  await page.getByRole("button",{name:"Exportar .zip"}).click();
+  const download=await downloadPromise;
+  ensure(download.suggestedFilename().endsWith(".zip"),"ZIP export did not download");
+  const bytes=await readFile(await download.path());
+  const archive=await JSZip.loadAsync(bytes);
+  ensure(Object.keys(archive.files).some(x=>x.endsWith(".docx")),"ZIP missing DOCX");
+  ensure(Object.keys(archive.files).some(x=>x.endsWith(".md")),"ZIP missing Markdown");
+  ensure(!archive.file("referencias.md"),"Disabled layer must not appear in exported ZIP");
+  const docxEntry=Object.keys(archive.files).find(x=>x.endsWith(".docx"));
+  const docxArchive=await JSZip.loadAsync(await archive.file(docxEntry).async("nodebuffer"));
+  ensure(!!docxArchive.file("word/document.xml"),"Embedded DOCX is not a valid Word document");
   await page.locator(".nav").getByRole("button",{name:"Suporte"}).click();
   await page.getByRole("heading",{name:"Novo chamado"}).waitFor();
   await shot("17-suporte");

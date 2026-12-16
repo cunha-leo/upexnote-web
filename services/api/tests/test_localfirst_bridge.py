@@ -217,3 +217,74 @@ def test_invalid_one_off_destination_rejected_before_provider_call(monkeypatch, 
     with pytest.raises(Exception) as error:
         localfirst.transcribe_file(path, "assemblyai", str(tmp_path / "inexistente"))
     assert getattr(error.value, "status_code", None) == 422
+
+
+def test_library_summary_uses_real_engine_metadata_only(local_client):
+    client, workspace, csrf = local_client
+    endpoint = f"/api/v1/workspaces/{workspace}"
+    rows = [
+        ("assemblyai", 0.0015, 23.0, 4.0),
+        ("assemblyai", 0.0020, 40.0, 6.0),
+        ("deepgram", None, None, None),
+    ]
+    for index, (engine, cost, duration, processing) in enumerate(rows):
+        attrs = {"origin": "qa_metrics", "engine": engine}
+        if cost is not None:
+            attrs["cost_usd"] = cost
+            attrs["duration_s"] = duration
+            attrs["processing_s"] = processing
+        response = client.post(endpoint + "/entities",
+            headers={"X-CSRF-Token": csrf},
+            json={"id": str(uuid.uuid4()), "operation_id": str(uuid.uuid4()),
+                  "kind": "transcript.raw", "title": f"QA {index}",
+                  "body": "Synthetic transcript for metrics", "attributes": attrs})
+        assert response.status_code == 201, response.text
+    summary = client.get(endpoint + "/summary")
+    assert summary.status_code == 200
+    data = summary.json()
+    assert data["transcriptions_total"] == 3
+    assert data["cost_total"] == pytest.approx(0.0035)
+    assert data["audio_processed_seconds"] == pytest.approx(63.0)
+    assert data["avg_processing_seconds"] == pytest.approx(5.0)
+    assert data["by_engine"][0]["engine"] == "assemblyai"
+    assert data["by_engine"][0]["transcriptions"] == 2
+    assert data["by_engine"][0]["audio_processed_seconds"] == pytest.approx(63.0)
+    assert data["by_engine"][1]["engine"] == "deepgram"
+    assert data["by_engine"][1]["cost_total"] is None
+    assert data["by_engine"][1]["avg_processing_seconds"] is None
+
+def test_note_version_keyword_and_link_are_real_workspace_entities(local_client):
+    client, workspace, csrf = local_client
+    endpoint = f"/api/v1/workspaces/{workspace}"
+    headers = {"X-CSRF-Token": csrf}
+    def create(kind, title, body, source_id=None, attributes=None):
+        return client.post(endpoint + "/entities", headers=headers, json={
+            "id": str(uuid.uuid4()), "operation_id": str(uuid.uuid4()),
+            "kind": kind, "title": title, "body": body,
+            "source_id": source_id, "attributes": attributes or {},
+        })
+    origin = create("notebook.note", "Word-like note", "**First text**")
+    assert origin.status_code == 201, origin.text
+    first_id = origin.json()["id"]
+    other = create("notebook.note", "Other note", "Reference")
+    assert other.status_code == 201, other.text
+    second_id = other.json()["id"]
+
+    version = create("notebook.version", "Saved revision", "**First text**",
+                     first_id, {"note_revision": 1})
+    assert version.status_code == 201, version.text
+    keyword = create("notebook.keyword", "Transcription", "Transcription", first_id)
+    assert keyword.status_code == 201, keyword.text
+    linked = create("notebook.link", "Other note", second_id, first_id,
+                    {"target_id": second_id})
+    assert linked.status_code == 201, linked.text
+    assert create("notebook.link", "invalid", "bad", first_id,
+                  {"target_id": str(uuid.uuid4())}).status_code == 404
+    assert create("notebook.version", "orphan", "unlinked").status_code == 422
+
+    for kind, expected in (("notebook.version", version), ("notebook.keyword", keyword),
+                           ("notebook.link", linked)):
+        fetched = client.get(endpoint + "/entities",
+                             params={"kind": kind, "source_id": first_id})
+        assert fetched.status_code == 200
+        assert fetched.json()["items"][0]["id"] == expected.json()["id"]

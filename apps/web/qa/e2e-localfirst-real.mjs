@@ -46,23 +46,19 @@ try{
 
   await page.locator("input[type=file][accept='audio/*,video/*']").setInputFiles(WAV);
   const audioButton=page.locator(".desktop-transcribe").getByRole("button",{name:"Transcrever",exact:true});
-  verify(await audioButton.isDisabled(),"Audio button must require consent");
-  await page.locator(".desktop-transcribe").locator('input[type="checkbox"]').first().check();
-  verify(await audioButton.isEnabled(),"Audio button should be enabled with Local First");
+  verify(await audioButton.isEnabled(),"Audio button should be enabled with a ready Local First engine");
   await audioButton.click();
-  await page.locator(".web-success").waitFor({timeout:180000});
+  await page.getByRole("heading",{name:"SEU TRANSCRIPT ESTÁ PRONTO"}).waitFor({timeout:180000});
+  verify((await page.locator(".result-head").count())===1,"In-page transcript result missing");
+  verify((await page.locator("pre.transcript").innerText()).trim().length>20,"CLEAN not displayed");
   console.log("BROWSER_REAL_ASSEMBLYAI=PASS");
   await screenshot("localfirst-real-02-stt");
 
-  await page.locator(".web-success").getByRole("button",{name:"Abrir Biblioteca"}).click();
-  await page.locator("button.lib-row").filter({hasText:"upexnote-browser-qa-live"}).first().click();
   await page.getByRole("button",{name:"Criar prévia"}).click();
   await page.getByLabel("Provedor de formatação").selectOption("deepseek");
   await page.getByLabel("Modelo de formatação").selectOption("deepseek");
   await page.locator("#preview-profile").selectOption("detalhado");
   const gen=page.getByRole("button",{name:"Gerar prévia",exact:true});
-  verify(await gen.isDisabled(),"Summary button must require consent");
-  await page.locator(".preview-composer input[type=checkbox]").check();
   verify(await gen.isEnabled(),"DeepSeek must be enabled via Local First vault");
   await gen.click();
   await page.locator(".desktop-document-blocks").waitFor({timeout:180000});

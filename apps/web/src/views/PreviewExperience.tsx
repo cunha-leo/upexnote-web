@@ -219,14 +219,14 @@ export function DocumentReader({doc,ws,accountId,onBack,onNotebook}:{
   </div>;
 }
 
-export function PreviewExperience({raw,cleanId,documents,ws,accountId,onRead}:{
-  raw:Entity;cleanId:string|null;documents:Entity[];ws:string;accountId:string;onRead:(doc:VisualDocument)=>void
+export function PreviewExperience({raw,cleanId,documents,ws,accountId,onRead,autoCompose=false}:{
+  raw:Entity;cleanId:string|null;documents:Entity[];ws:string;accountId:string;
+  onRead:(doc:VisualDocument)=>void;autoCompose?:boolean
 }){
-  const [composer,setComposer]=useState(false);
+  const [composer,setComposer]=useState(autoCompose);
   const [provider,setProvider]=useState("OpenAI");
   const [model,setModel]=useState("gpt-4.1-mini");
-  const [cloudConsent,setCloudConsent]=useState(false);
-  const [error,setError]=useState("");
+   const [error,setError]=useState("");
   const qc=useQueryClient();
   const processing=useQuery({queryKey:["processing-capabilities",accountId,ws],queryFn:()=>webApi.processingCapabilities(ws)});
   const [profile,setProfile]=useState("Detalhado");
@@ -244,12 +244,12 @@ export function PreviewExperience({raw,cleanId,documents,ws,accountId,onRead}:{
   },[processing.data?.localfirst_ready]);
   const models:Record<string,string[]>={"OpenAI":["gpt-4.1-mini"]};
   async function runGeneration(){
-    if(generating||!cloudConsent||!(localMode?selectedEngine?.ready:processing.data?.openai_ready))return;
+    if(generating||!(localMode?selectedEngine?.ready:processing.data?.openai_ready))return;
     setGenerating(true);setStatus("Gerando resumo real a partir da transcrição…");setError("");
     try{
       const doc=await webApi.generatePreview(ws,raw.id,cleanId,profile,model);
       await qc.invalidateQueries({queryKey:["entities",accountId,ws]});
-      setComposer(false);setCloudConsent(false);setStatus("Resumo salvo na Biblioteca.");
+      setComposer(false);setStatus("Resumo salvo na Biblioteca.");
       onRead(adaptDocument(doc,raw));
     }catch(e){
       setError(e instanceof Error?e.message:"O resumo não foi concluído.");setStatus("");
@@ -276,7 +276,7 @@ export function PreviewExperience({raw,cleanId,documents,ws,accountId,onRead}:{
       !composer&&<div className="preview-empty"><FileText size={18}/><span>Nenhuma prévia criada para este transcript.</span></div>}
     {composer&&<div className="preview-composer">
       <div className="preview-composer-intro"><strong>Como deseja organizar esta prévia?</strong>
-        <span>Escolha o perfil e confirme expressamente o envio do texto ao provedor.</span>
+        <span>Escolha o perfil da prévia e o motor de formatação.</span>
       </div>
       <div className="preview-composer-grid">
         <label><span>Motor de formatação</span><span>Provedor</span>
@@ -310,10 +310,10 @@ export function PreviewExperience({raw,cleanId,documents,ws,accountId,onRead}:{
         (selectedEngine?.ready?"O documento será estruturado pelo motor original do Local First. O RAW permanece preservado.":"A chave deste motor não está disponível no cofre do Windows.")
         :processing.data?.openai_ready?"O texto será processado pela OpenAI e o RAW preservado.":"Geração indisponível: provedor não configurado no backend."}</span><strong>Custo conforme provedor</strong></div>
       <div className="engine-info">{processing.data?.cost_notice??"Consulte as tarifas antes de gerar."}</div>
-      <label className="engine-info"><input type="checkbox" checked={cloudConsent} onChange={e=>setCloudConsent(e.target.checked)}/> Autorizo enviar este texto ao provedor {localMode?(selectedEngine?.provider??"selecionado"):"OpenAI"} para gerar a prévia. Pode haver cobrança externa.</label>
+      <div className="engine-info">Ao clicar em Gerar prévia, o texto será enviado ao provedor {localMode?(selectedEngine?.provider??"selecionado"):"OpenAI"}. Pode haver cobrança externa.</div>
       <div className="preview-composer-actions">
-        <button disabled={generating||!cloudConsent||!(localMode?selectedEngine?.ready:processing.data?.openai_ready)} onClick={()=>void runGeneration()}>{generating?<><span className="spinner"/> A gerar prévia...</>:"Gerar prévia"}</button>
-        <span>Somente após sua confirmação o texto será enviado ao provedor.</span>
+        <button disabled={generating||!(localMode?selectedEngine?.ready:processing.data?.openai_ready)} onClick={()=>void runGeneration()}>{generating?<><span className="spinner"/> A gerar prévia...</>:"Gerar prévia"}</button>
+        <span>A geração inicia somente quando você clicar no botão.</span>
       </div>
       {status&&<div className="preview-status" role="status">{status}</div>}
       {error&&<div className="preview-status" role="alert">{error}</div>}

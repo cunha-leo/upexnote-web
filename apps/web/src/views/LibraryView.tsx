@@ -12,8 +12,8 @@ function formatDuration(value:number|null){
   return Math.floor(value/60)+" min "+Math.round(value%60)+" s";
 }
 
-function TranscriptDetail({ws,accountId,raw,onBack,onNotebook}:{
-  ws:string;accountId:string;raw:Entity;onBack:()=>void;onNotebook:()=>void
+function TranscriptDetail({ws,accountId,raw,onBack,onNotebook,openPreview}:{
+  ws:string;accountId:string;raw:Entity;onBack:()=>void;onNotebook:()=>void;openPreview:boolean
 }){
   const qc=useQueryClient();
   const cleanQuery=useQuery({queryKey:["entities",accountId,ws,"clean",raw.id],
@@ -81,7 +81,8 @@ function TranscriptDetail({ws,accountId,raw,onBack,onNotebook}:{
       {error!=null&&<ErrorNotice error={error}/>}
       {previewQuery.isLoading?<Loading label="A carregar prévias…"/>:
         previewQuery.error?<ErrorNotice error={previewQuery.error}/>:
-        <PreviewExperience raw={raw} cleanId={clean?.id??null} ws={ws} accountId={accountId} documents={previewQuery.data?.items??[]} onRead={setActiveDocument}/>}
+        <PreviewExperience raw={raw} cleanId={clean?.id??null} ws={ws} accountId={accountId}
+          documents={previewQuery.data?.items??[]} autoCompose={openPreview} onRead={setActiveDocument}/>}
       <div className="desktop-lib-text-title">
         <h3>{clean?"Transcrição CLEAN":"Transcrição RAW"}</h3>
         <span className="badge">{clean?"Camada editável":"Original imutável"}</span>
@@ -100,14 +101,22 @@ function TranscriptDetail({ws,accountId,raw,onBack,onNotebook}:{
   </div>;
 }
 
-export function LibraryView({ws,accountId,onNotebook}:{
-  ws:string;accountId:string;onNotebook:()=>void
+export function LibraryView({ws,accountId,onNotebook,openRequest,onOpenRequestHandled}:{
+  ws:string;accountId:string;onNotebook:()=>void;
+  openRequest?:{id:string;preview:boolean;nonce:number}|null;
+  onOpenRequestHandled?:()=>void;
 }){
   const qc=useQueryClient();
   const [searchDraft,setSearchDraft]=useState("");
   const [search,setSearch]=useState("");
   const [cursors,setCursors]=useState<string[]>([""]);
   const [selectedId,setSelectedId]=useState<string|null>(null);
+  const [previewRequested,setPreviewRequested]=useState(false);
+  useEffect(()=>{
+    if(!openRequest)return;
+    setSelectedId(openRequest.id);setPreviewRequested(openRequest.preview);
+    onOpenRequestHandled?.();
+  },[openRequest?.nonce]);
   const cursor=cursors.at(-1)??"";
   const summary=useQuery({queryKey:["entities",accountId,ws,"summary"],
     queryFn:()=>webApi.summary(ws)});
@@ -119,7 +128,8 @@ export function LibraryView({ws,accountId,onNotebook}:{
   if(selectedId)return detail.isLoading?<Loading label="A carregar transcrição…"/>:
     detail.error?<div className="card"><button className="secondary" onClick={()=>setSelectedId(null)}>Voltar</button><ErrorNotice error={detail.error}/></div>:
     detail.data?<TranscriptDetail ws={ws} accountId={accountId} raw={detail.data}
-      onBack={()=>setSelectedId(null)} onNotebook={onNotebook}/>:null;
+      onBack={()=>{setSelectedId(null);setPreviewRequested(false)}}
+      openPreview={previewRequested} onNotebook={onNotebook}/>:null;
   return <div className="lib-pane desktop-library">
     <section className="card">
       <div className="desktop-card-heading">
@@ -138,9 +148,17 @@ export function LibraryView({ws,accountId,onNotebook}:{
         <div className="desktop-engine-table-header">
           <span>MOTOR</span><span>TRANSCRIÇÕES</span><span>CUSTO</span><span>ÁUDIO</span><span>TEMPO MÉDIO</span>
         </div>
-        <div className="desktop-engine-table-empty">Aguardando métricas por motor deste workspace.</div>
+        {summary.data?.by_engine.length?
+          summary.data.by_engine.map(x=><div className="desktop-engine-table-header desktop-engine-row" key={x.engine}>
+            <span>{x.engine}</span>
+            <span>{x.transcriptions}</span>
+            <span>{formatMoney(x.cost_total)}</span>
+            <span>{formatDuration(x.audio_processed_seconds)}</span>
+            <span>{formatDuration(x.avg_processing_seconds)}</span>
+          </div>)
+          :<div className="desktop-engine-table-empty">Nenhuma transcrição registrada neste workspace.</div>}
       </div>
-      {summary.data?.cost_total===null&&<div className="engine-info">Valores de custo e duração dependem de metadados ainda não migrados do Desktop; não são estimativas.</div>}
+      <div className="engine-info">Os valores acima usam apenas metadados efetivamente registrados; campos sem medição exibem —.</div>
     </section>
     <section className="card">
       <form className="lib-toolbar" onSubmit={submit}>
@@ -156,7 +174,7 @@ export function LibraryView({ws,accountId,onNotebook}:{
         page.error?<ErrorNotice error={page.error} onRetry={()=>void page.refetch()}/>:
         page.data?.items.length?
         <div className="lib-list">{page.data.items.map(item=>
-          <button key={item.id} className="lib-row" onClick={()=>setSelectedId(item.id)}>
+          <button key={item.id} className="lib-row" onClick={()=>{setSelectedId(item.id);setPreviewRequested(false)}}>
             <span className="lib-dot ok" title="RAW original preservado"/>
             <span className="lib-main"><span className="lib-name">{item.title}</span>
               <span className="lib-sub">#{item.id.slice(0,8)} · {String(item.attributes.engine??item.attributes.origin??"Web")} · {formatDate(item.created_ms)} · {String(item.attributes.language??"—")}</span>

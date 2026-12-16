@@ -76,14 +76,11 @@ try{
   await page.locator("input[type=file][accept='audio/*,video/*']").setInputFiles({
     name:"synthetic-first.wav",mimeType:"audio/wav",buffer:Buffer.from("RIFF"+("0".repeat(80)))
   });
-  await page.locator(".desktop-transcribe input[type=checkbox]").check();
   await page.locator(".desktop-transcribe").getByRole("button",{name:"Transcrever",exact:true}).click();
-  await page.getByRole("button",{name:"Abrir Biblioteca"}).click();
-  await page.locator("button.lib-row").first().click();
+  await page.getByRole("heading",{name:"SEU TRANSCRIPT ESTÁ PRONTO"}).waitFor();
   await page.getByRole("button",{name:"Criar prévia"}).click();
   const generate=page.getByRole("button",{name:"Gerar prévia",exact:true});
-  requireTrue(await generate.isDisabled(),"Generate must require consent");
-  await page.locator(".preview-composer input[type=checkbox]").check();
+  requireTrue(await generate.isEnabled(),"Generate button must work after selecting a ready engine");
   await generate.click();
   await page.locator(".desktop-document-blocks").waitFor({timeout:16000});
   await page.screenshot({path:"qa/results/mvp-02-summary.png",fullPage:true});
@@ -101,23 +98,21 @@ try{
   await page.locator(".nav").getByRole("button",{name:"Transcrever"}).click();
   await page.getByRole("textbox",{name:"Endereço HTTPS direto do áudio ou vídeo"}).fill("https://cdn.example.org/interview.mp4");
   const urlButton=page.getByRole("button",{name:"Transcrever URL"});
-  requireTrue(await urlButton.isDisabled(),"URL transcribe must require consent");
-  await page.locator(".url-ingest input[type=checkbox]").check();
+  requireTrue(await urlButton.isEnabled(),"URL transcribe should be enabled after input and engine readiness");
   await urlButton.click();
-  await page.getByRole("button",{name:"Abrir Biblioteca"}).waitFor({timeout:15000});
+  await page.getByRole("heading",{name:"SEU TRANSCRIPT ESTÁ PRONTO"}).waitFor({timeout:15000});
   // Browser STT event + real RAW persistence via local fake-transport interception.
   await page.locator(".nav").getByRole("button",{name:"Transcrever"}).click();
   await page.locator("input[type=file][accept='audio/*,video/*']").setInputFiles({
     name:"synthetic.wav",mimeType:"audio/wav",buffer:Buffer.from("RIFF"+("0".repeat(80)))
   });
   const audioButton=page.locator(".desktop-transcribe").getByRole("button",{name:"Transcrever",exact:true});
-  requireTrue(await audioButton.isDisabled(),"Transcription must require consent");
-  await page.locator(".desktop-transcribe input[type=checkbox]").check();
+  requireTrue(await audioButton.isEnabled(),"Transcription must be ready when audio and engine are available");
   await audioButton.click();
-  await page.getByRole("button",{name:"Abrir Biblioteca"}).waitFor({timeout:15000});
+  await page.getByRole("heading",{name:"SEU TRANSCRIPT ESTÁ PRONTO"}).waitFor({timeout:15000});
   await page.screenshot({path:"qa/results/mvp-04-audio.png",fullPage:true});
   requireTrue(failures.length===0,"Browser errors: "+failures.join("; "));
-  console.log("MVP_BROWSER_QA_PASS: consent + synthetic audio + real API persistence + summary + notebook + public URL + media interaction");
+  console.log("MVP_BROWSER_QA_PASS: local transcription + in-page CLEAN + preview + notebook + public URL + media interaction");
 }catch(error){
   console.error("MVP_BROWSER_QA_FAIL",error);
   await page.screenshot({path:"qa/results/mvp-error.png",fullPage:true}).catch(()=>{});

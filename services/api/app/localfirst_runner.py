@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 from datetime import date
 
 STAGE = 'initial'
@@ -149,8 +150,10 @@ def main() -> int:
                 fallback.mkdir(parents=True, exist_ok=True)
                 paths.set_dest_override(fallback)
         STAGE = "assemblyai-engine-call"
+        started = time.monotonic()
         with contextlib.redirect_stdout(io.StringIO()):
             value = engine["run"](str(path), key, log=lambda _: None)
+        processing_s = round(time.monotonic() - started, 1)
         STAGE = "assemblyai-engine-validation"
         if not value.get("ok"):
             raise ValueError("A transcrição não passou na validação do motor.")
@@ -175,7 +178,9 @@ def main() -> int:
             "language": value.get("language"),
             "duration_s": value.get("duration_s"),
             "cost_usd": value.get("cost"),
+            "processing_s": processing_s,
             "transcription_saved_local": True,
+            "clean_path": str(clean_path),
             "storage_fallback": fallback_used,
             "destination_selected": selected_destination is not None,
         }
