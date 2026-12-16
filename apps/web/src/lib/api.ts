@@ -20,6 +20,19 @@ export type WorkspaceSummary = {
 };
 export type Page = { items: Entity[]; next_cursor: string | null };
 export type Delta = { changes: Array<{ seq: number; operation: string; entity: Entity; revision: number }>; next_cursor: number; has_more: boolean };
+export type LocalFirstEngine = {
+  id: string; provider: string; model: string; label: string; info: string;
+  recommended: boolean; ready: boolean;
+};
+export type ProcessingCapabilities = {
+  openai_ready: boolean; url_transcription_ready: boolean; media_proxy_enabled: boolean;
+  cost_notice: string; transcription_models: string[]; summary_models: string[];
+  max_media_bytes: number; max_summary_chars: number;
+  localfirst_ready?: boolean; localfirst_engines?: LocalFirstEngine[];
+  localfirst_format_engines?: LocalFirstEngine[];
+  localfirst_credentials?: {name: string; ready: boolean}[];
+  localfirst_storage?: {mode:string; directory:string; default_directory?:string; fallback_directory?:string; directory_available?:boolean; organize:boolean; telemetry?:boolean}|null;
+};
 
 let csrf = "";
 export function setCsrf(value: string) { csrf = value; }
@@ -82,7 +95,15 @@ export const webApi = {
   remove: (ws: string, entity: Entity) =>
     request<Entity>(`/workspaces/${ws}/entities/${entity.id}`, { method: "DELETE",
       body: JSON.stringify({ base_revision: entity.revision, operation_id: crypto.randomUUID() }) }),
-  processingCapabilities: (ws: string) => request<{openai_ready:boolean;url_transcription_ready:boolean;media_proxy_enabled:boolean;cost_notice:string;transcription_models:string[];summary_models:string[];max_media_bytes:number;max_summary_chars:number}>(`/workspaces/${encodeURIComponent(ws)}/processing/capabilities`),
+  processingCapabilities: (ws: string) => request<ProcessingCapabilities>(`/workspaces/${encodeURIComponent(ws)}/processing/capabilities`),
+  updateLocalfirstSettings: (ws:string, directory:string, organize:boolean) =>
+    request<{directory:string;organize:boolean}>(`/workspaces/${encodeURIComponent(ws)}/localfirst/settings`,{
+      method:"POST",body:JSON.stringify({directory,organize})
+    }),
+  updateLocalfirstCredential: (ws:string, name:string, secret:string) =>
+    request<{name:string;ready:boolean}>(`/workspaces/${encodeURIComponent(ws)}/localfirst/credential`,{
+      method:"POST",body:JSON.stringify({name,secret})
+    }),
   transcribe: (ws: string, file: File, model: string) => request<Entity>(`/workspaces/${encodeURIComponent(ws)}/processing/transcribe?model=${encodeURIComponent(model)}`, {
     method:"POST",body:file,headers:{"X-File-Name":encodeURIComponent(file.name),"X-Consent-Cloud":"yes","X-Operation-Id":crypto.randomUUID()}
   }),

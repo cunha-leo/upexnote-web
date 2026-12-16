@@ -1,8 +1,9 @@
-import { type ChangeEvent, type FormEvent, useRef, useState } from "react";
+import { type ChangeEvent, type FormEvent, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, FileText, FolderOpen, Link2 } from "lucide-react";
 import { ErrorNotice } from "../components/Feedback";
 import { webApi } from "../lib/api";
+import { selectLocalFolder, supportsLocalFolder, writeRawToFolder, type LocalDirectory } from "../lib/localExport";
 
 const ENGINE_MODELS:Record<string,string[]>={
   AssemblyAI:["AssemblyAI Universal-3.5 Pro (recomendado)","AssemblyAI STT-3.7 (benchmark pendente)"],
@@ -18,6 +19,8 @@ export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:str
   const client=useQueryClient();
   const mediaPicker=useRef<HTMLInputElement>(null);
   const [mediaName,setMediaName]=useState("");
+  const [localFolder,setLocalFolder]=useState<LocalDirectory|null>(null);
+  const [folderNotice,setFolderNotice]=useState("");
   const [mediaFile,setMediaFile]=useState<File|null>(null);
   const [cloudConsent,setCloudConsent]=useState(false);
   const processing=useQuery({queryKey:["processing-capabilities",accountId,ws],queryFn:()=>webApi.processingCapabilities(ws)});
@@ -33,7 +36,29 @@ export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:str
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState<unknown>(null);
   const [saved,setSaved]=useState(false);
+  const localMode=!!processing.data?.localfirst_ready;
+  const localEngines=processing.data?.localfirst_engines??[];
+  const selectedEngine=localEngines.find(x=>x.id===model);
+  const maxBytes=processing.data?.max_media_bytes??12*1024*1024;
+  const providerNames=[...new Set(localEngines.map(x=>x.provider))];
 
+  useEffect(()=>{
+    if(!processing.data?.localfirst_ready)return;
+    const recommended=processing.data.localfirst_engines?.find(x=>x.id==="assemblyai"&&x.ready)
+      ??processing.data.localfirst_engines?.find(x=>x.ready);
+    if(recommended){setProvider(recommended.provider);setModel(recommended.id)}
+  },[processing.data?.localfirst_ready]);
+
+  async function chooseLocalDestination(){
+    try{
+      const folder=await selectLocalFolder();
+      setLocalFolder(folder);
+      setFolderNotice("Pasta escolhida para exportar o RAW desta operação. Os arquivos do Local First também usam a pasta padrão das Definições.");
+    }catch(e){
+      if(e instanceof DOMException&&e.name==="AbortError")return;
+      setError(e);
+    }
+  }
   async function transcribeUrl(){
     if(busy||!urlConsent||!processing.data?.url_transcription_ready)return;
     setBusy(true);setSaved(false);setError(null);
@@ -61,9 +86,15 @@ export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:str
     if(!mediaFile||!cloudConsent||busy)return;
     setBusy(true);setError(null);setSaved(false);
     try{
-      await webApi.transcribe(ws,mediaFile,model);
+      const raw=await webApi.transcribe(ws,mediaFile,model);
       await client.invalidateQueries({queryKey:["entities",accountId,ws]});
       setSaved(true);setMediaFile(null);setMediaName("");setCloudConsent(false);
+      if(localFolder){
+        try{
+          const output=await writeRawToFolder(localFolder,raw);
+          setFolderNotice("RAW exportado para "+localFolder.name+": "+output);
+        }catch(e){setFolderNotice("RAW salvo na Biblioteca, mas a exportação para a pasta escolhida falhou.");}
+      }
     }catch(e){setError(e)}finally{setBusy(false)}
   }
   async function save(event:FormEvent){
@@ -113,30 +144,45 @@ export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:str
       <div className="field">
         <label htmlFor="desktop-output">Guardar em (opcional — só desta vez)</label>
         <div className="row">
-          <input id="desktop-output" type="text" readOnly placeholder="Vazio = pasta padrão das Definições"/>
-          <button className="secondary" type="button" disabled title="O navegador não seleciona diretórios da máquina para armazenamento no servidor">Escolher...</button>
+          <input id="desktop-output" type="text" readOnly value={localFolder?.name??""}
+            placeholder={localMode?(processing.data?.localfirst_storage?.directory??"Pasta padrão do Local First"):"Biblioteca Web / Transcrições"}
+            title="A pasta selecionada é usada apenas para exportar o RAW após transcrever; nenhum caminho é enviado ao backend."/>
+          <button className="secondary" type="button" disabled={!localMode||!supportsLocalFolder()}
+            onClick={()=>void chooseLocalDestination()} title={localMode?"Selecionar pasta local para exportar o RAW desta vez":"A escolha local só está disponível no modo Local First"}>Escolher...</button>
         </div>
-        <div className="engine-info">No Web, a escolha de pasta local é exclusiva do Desktop. O SaaS preserva apenas os textos e notas autorizados.</div>
+        <div className="engine-info">{localMode
+          ? "A pasta padrão vem das Definições do Local First. Opcionalmente, escolha uma pasta neste navegador para receber uma cópia RAW."
+          : "No SaaS hospedado, o armazenamento fica na Biblioteca Web; não há acesso às pastas do seu computador."}</div>
+        {folderNotice&&<div className="engine-info" role="status">{folderNotice}</div>}
       </div>
       <div className="field desktop-engine-field">
         <label>Motor de transcrição</label>
         <label htmlFor="desktop-provider">Provedor</label>
         <select id="desktop-provider" value={provider}
-          onChange={e=>{setProvider(e.currentTarget.value);setModel(ENGINE_MODELS[e.currentTarget.value][0])}}>
-          {Object.keys(ENGINE_MODELS).map(k=><option key={k} value={k} disabled={k!=="OpenAI"}>{k}{k!=="OpenAI"?" — integração pendente":""}</option>)}
+          onChange={e=>{const name=e.currentTarget.value;setProvider(name);
+            setModel(localMode?(localEngines.find(x=>x.provider===name&&x.ready)?.id
+              ??localEngines.find(x=>x.provider===name)?.id??""):ENGINE_MODELS[name][0])}}>
+          {localMode?providerNames.map(k=><option key={k} value={k}>{k}</option>)
+          :Object.keys(ENGINE_MODELS).map(k=><option key={k} value={k} disabled={k!=="OpenAI"}>{k}{k!=="OpenAI"?" — integração pendente":""}</option>)}
         </select>
         <label htmlFor="desktop-model">Modelo</label>
         <select id="desktop-model" value={model} onChange={e=>setModel(e.currentTarget.value)}>
-          {ENGINE_MODELS[provider].map(x=><option key={x}>{x}</option>)}
+          {localMode?localEngines.filter(x=>x.provider===provider).map(x=>
+            <option key={x.id} value={x.id} disabled={!x.ready}>{x.label}{x.ready?"":" — sem credencial"}</option>)
+            :ENGINE_MODELS[provider].map(x=><option key={x}>{x}</option>)}
         </select>
-        <div className="engine-info">{processing.data?.openai_ready
-          ?(processing.data?.media_proxy_enabled?"Transcrição habilitada apenas neste ambiente local de desenvolvimento e mediante consentimento.":"Transcrição de mídia bloqueada no SaaS de produção até aprovação de transporte que não transite a VPS.")
-          :"Transcrição indisponível: configure OPENAI_API_KEY no backend; nenhum arquivo será enviado."}</div>
+        <div className="engine-info">{localMode
+          ?(selectedEngine?.ready
+             ?"Motor disponível pelo cofre do Windows. O worker original do Local First executará esta transcrição."
+             :"Motor indisponível: configure a credencial correspondente no Local First.")
+          :processing.data?.openai_ready
+           ?(processing.data?.media_proxy_enabled?"Transcrição com OpenAI habilitada neste ambiente local.":"Envio de mídia bloqueado no SaaS hospedado.")
+           :"Transcrição indisponível: o backend não possui credencial ativa."}</div>
       </div>
       <div className="engine-info">{processing.data?.cost_notice??"Consulte o custo informado pelo provedor antes de enviar dados."}</div>
-      {mediaFile&&<label className="engine-info"><input type="checkbox" checked={cloudConsent} onChange={e=>setCloudConsent(e.target.checked)}/> Autorizo o envio deste arquivo ao OpenAI para transcrição (operação externa sujeita a cobrança e à política do provedor). A mídia não será armazenada no servidor UpexFlow. Limite: 12 MB.</label>}
+      {mediaFile&&<label className="engine-info"><input type="checkbox" checked={cloudConsent} onChange={e=>setCloudConsent(e.target.checked)}/> Autorizo o processamento deste arquivo pelo motor {localMode?(selectedEngine?.label??"selecionado"):"OpenAI"} e sua eventual cobrança. {localMode?"O arquivo é lido apenas pelo backend local do meu computador; não passa pela VPS.":"O arquivo não será armazenado na VPS."} Limite: {Math.round(maxBytes/(1024*1024))} MB.</label>}
       <div className="row wrap desktop-transcribe-actions">
-        <button type="button" onClick={()=>void submitMedia()} disabled={busy||!mediaFile||!cloudConsent||provider!=="OpenAI"||!processing.data?.openai_ready||!processing.data?.media_proxy_enabled||mediaFile.size>12*1024*1024}>{busy?"Transcrevendo…":"Transcrever"}</button>
+        <button type="button" onClick={()=>void submitMedia()} disabled={busy||!mediaFile||!cloudConsent||!(localMode?selectedEngine?.ready:(provider==="OpenAI"&&processing.data?.openai_ready&&processing.data?.media_proxy_enabled))||mediaFile.size>maxBytes}>{busy?"Transcrevendo…":"Transcrever"}</button>
         <button type="button" className="secondary desktop-raw-toggle"
           onClick={()=>{setImportOpen(v=>!v);setSaved(false)}} aria-expanded={importOpen}>
           <FileText size={14}/> Importar texto RAW

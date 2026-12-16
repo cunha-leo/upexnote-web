@@ -1,12 +1,15 @@
 """UpexNote Premium Web: API isolada e versionada, sem armazenamento de mídia."""
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
 import json
 import os
+import re
 from pathlib import Path
+import tempfile
 import time
 import uuid
 from collections.abc import Generator
@@ -24,7 +27,7 @@ from sqlalchemy.orm import Session
 
 from .db import Base, engine_for, require_database_url, session_factory
 from .models import AuthSession, Change, Entity, Membership, User, Workspace
-from . import processing
+from . import processing, localfirst
 
 COOKIE = "upexnote_web_session"
 SESSION_SECONDS = 12 * 3600
@@ -95,6 +98,18 @@ class UrlTranscribeIn(BaseModel):
     title: str = Field(min_length=1, max_length=260)
     operation_id: uuid.UUID
     confirm_cloud: bool = False
+
+class LocalFirstCredentialIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(pattern=r"^[A-Z][A-Z0-9_]*_API_KEY$", max_length=80)
+    secret: str = Field(min_length=1, max_length=2048)
+
+
+class LocalFirstSettingsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    directory: str = Field(min_length=2, max_length=500)
+    organize: bool
+
 
 class GeneratePreviewIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -245,14 +260,42 @@ def create_app(database_url: str | None = None, session_secret: str | None = Non
                                 auth: tuple[User, AuthSession] = Depends(credentials),
                                 db: Session = Depends(get_db)):
         authorize(db, workspace_id, auth[0])
+        local = localfirst.engines() if environment != "production" and localfirst.enabled() else None
         return {"openai_ready": processing.configured(),
                 "url_transcription_ready": processing.assemblyai_ready(),
                 "media_proxy_enabled": environment != "production",
-                "cost_notice": processing.cost_notice() or "Tarifa não configurada: operações pagas indisponíveis.",
+                "localfirst_ready": bool(local),
+                "localfirst_engines": local["transcription"] if local else [],
+                "localfirst_format_engines": local["formatting"] if local else [],
+                "localfirst_credentials": local["credentials"] if local else [],
+                "localfirst_storage": local["storage"] if local else None,
+                "cost_notice": processing.cost_notice() or ("Valores cobrados pelos provedores conforme o motor selecionado; confirme antes de enviar." if local else "Tarifa não configurada: operações pagas indisponíveis."),
                 "transcription_models": sorted(processing.STT_MODELS),
                 "summary_models": sorted(processing.SUMMARY_MODELS),
-                "max_media_bytes": processing.MAX_MEDIA_BYTES,
+                "max_media_bytes": localfirst.MAX_LOCAL_MEDIA_BYTES if local else processing.MAX_MEDIA_BYTES,
                 "max_summary_chars": 65_000}
+
+    @app.post("/api/v1/workspaces/{workspace_id}/localfirst/settings")
+    def localfirst_settings(
+        workspace_id: str, body: LocalFirstSettingsIn,
+        auth: tuple[User, AuthSession] = Depends(require_csrf),
+        db: Session = Depends(get_db),
+    ):
+        authorize(db, workspace_id, auth[0])
+        if environment == "production" or not localfirst.enabled():
+            raise HTTPException(404, "Ajuste de pasta disponível somente no Desktop local.")
+        return localfirst.update_settings(body.directory, body.organize)
+
+    @app.post("/api/v1/workspaces/{workspace_id}/localfirst/credential")
+    def update_localfirst_credential(
+        workspace_id: str, body: LocalFirstCredentialIn,
+        auth: tuple[User, AuthSession] = Depends(require_csrf),
+        db: Session = Depends(get_db),
+    ):
+        authorize(db, workspace_id, auth[0])
+        if environment == "production" or not localfirst.enabled():
+            raise HTTPException(404, "Credenciais locais indisponíveis na hospedagem Web.")
+        return localfirst.update_credential(body.name, body.secret)
 
     @app.post("/api/v1/workspaces/{workspace_id}/processing/transcribe", status_code=201)
     async def process_transcription(
@@ -282,29 +325,80 @@ def create_app(database_url: str | None = None, session_secret: str | None = Non
         prior = prior_change(db, workspace_id, op)
         if prior:
             return prior.snapshot
+        use_local = localfirst.enabled()
+        max_bytes = localfirst.MAX_LOCAL_MEDIA_BYTES if use_local else processing.MAX_MEDIA_BYTES
         content_length = request.headers.get("content-length")
-        if content_length and content_length.isdecimal() and int(content_length) > processing.MAX_MEDIA_BYTES:
-            raise HTTPException(413, "Arquivo acima de 12 MB.")
+        if content_length and content_length.isdecimal() and int(content_length) > max_bytes:
+            raise HTTPException(413, "Arquivo acima do limite autorizado para o motor.")
         filename = unquote(x_file_name or "")
         mime = request.headers.get("content-type", "")
-        if model not in processing.STT_MODELS:
+        if not use_local and model not in processing.STT_MODELS:
             raise HTTPException(422, "Motor de transcrição não habilitado.")
-        if not processing.configured():
+        if not use_local and not processing.configured():
             raise HTTPException(503, "Configure o provedor no servidor antes de transcrever.")
-        content = await request.body()
-        processing.check_media(filename, mime, content)
-        text_result = await processing.transcribe_audio(filename, mime, content, model)
+        result = None
+        if use_local:
+            # Original media stays on Windows; stream to a temporary local file.
+            processing.check_media(filename, mime, b"x")
+            local_engines = {item["id"]: item for item in localfirst.engines()["transcription"]}
+            if model not in local_engines:
+                raise HTTPException(422, "Motor não cadastrado no Local First.")
+            if not local_engines[model]["ready"]:
+                raise HTTPException(503, "A chave do motor não está configurada no cofre do Windows.")
+            stem = re.sub(r"[^a-zA-Z0-9_.-]", "_", filename.rsplit(".", 1)[0])[:85]
+            extension = filename.rsplit(".", 1)[-1].lower()
+            with tempfile.TemporaryDirectory(prefix="upexnote-web-local-") as tempdir:
+                source = Path(tempdir) / (f"{stem}_{uuid.uuid4().hex[:10]}.{extension}")
+                received = 0
+                with source.open("wb") as output:
+                    async for part in request.stream():
+                        received += len(part)
+                        if received > max_bytes:
+                            raise HTTPException(413, "Arquivo acima do limite local de 1 GB.")
+                        output.write(part)
+                if received == 0:
+                    raise HTTPException(422, "O arquivo está vazio.")
+                result = await asyncio.to_thread(localfirst.transcribe_file, source, model)
+            text_result = result["raw"]
+            if not text_result or len(text_result) > MAX_BODY:
+                raise HTTPException(413, "RAW resultante excede o limite da Biblioteca.")
+        else:
+            content = await request.body()
+            if len(content) > max_bytes:
+                raise HTTPException(413, "Arquivo acima do limite autorizado para o motor.")
+            processing.check_media(filename, mime, content)
+            text_result = await processing.transcribe_audio(filename, mime, content, model)
         stamp = milliseconds()
+        metadata = (
+            {"origin": "web_localfirst_stt", "provider": result["provider"],
+             "engine": result["engine"], "model": result["model"],
+             "duration_s": result.get("duration_s"), "cost_usd": result.get("cost_usd"),
+             "language": result.get("language"), "media_persisted": False,
+             "local_first_storage": True,
+             "storage_fallback": bool(result.get("storage_fallback"))}
+            if result else
+            {"origin": "web_cloud_stt", "provider": "OpenAI", "engine": model, "media_persisted": False}
+        )
         entity = Entity(
             id=uid(), workspace_id=workspace_id, kind="transcript.raw",
             title=filename.rsplit(".", 1)[0][:260], body=text_result,
             source_id=None, parent_id=None, revision=1, created_ms=stamp,
-            updated_ms=stamp, attributes={"origin": "web_cloud_stt", "provider": "OpenAI",
-                                           "engine": model, "media_persisted": False},
+            updated_ms=stamp, attributes=metadata,
         )
         db.add(entity)
         db.flush()
         change(db, entity, "create", op)
+        if result and result.get("clean"):
+            if len(result["clean"]) <= MAX_BODY:
+                clean = Entity(
+                    id=uid(), workspace_id=workspace_id, kind="transcript.clean",
+                    title=entity.title, body=result["clean"], source_id=entity.id,
+                    parent_id=None, revision=1, created_ms=stamp, updated_ms=stamp,
+                    attributes={"origin": "localfirst_engine_clean", "engine": model},
+                )
+                db.add(clean)
+                db.flush()
+                change(db, clean, "create", uid())
         db.commit()
         return serialize_entity(entity)
 
@@ -349,7 +443,16 @@ def create_app(database_url: str | None = None, session_secret: str | None = Non
         authorize(db, workspace_id, auth[0])
         if not body.confirm_cloud:
             raise HTTPException(422, "Confirme o envio do texto ao provedor de resumo.")
-        if body.profile not in processing.PROFILES or body.model not in processing.SUMMARY_MODELS:
+        use_local = localfirst.enabled()
+        if use_local:
+            if body.profile not in ("detalhado", "resumo_tecnico", "estudo"):
+                raise HTTPException(422, "Perfil do Local First indisponível.")
+            valid_engines = {x["id"]: x for x in localfirst.engines()["formatting"]}
+            if body.model not in valid_engines:
+                raise HTTPException(422, "Motor do Local First indisponível.")
+            if not valid_engines[body.model]["ready"]:
+                raise HTTPException(503, "A credencial deste motor não está configurada no cofre do Windows.")
+        elif body.profile not in processing.PROFILES or body.model not in processing.SUMMARY_MODELS:
             raise HTTPException(422, "Modelo ou perfil de resumo indisponível.")
         op = str(body.operation_id)
         prior = prior_change(db, workspace_id, op)
@@ -364,18 +467,38 @@ def create_app(database_url: str | None = None, session_secret: str | None = Non
             if clean.deleted_ms is not None or clean.kind != "transcript.clean" or clean.source_id != raw.id:
                 raise HTTPException(422, "CLEAN não pertence à transcrição.")
             source = clean
-        if not processing.configured():
-            raise HTTPException(503, "Configure o motor e seu aviso de custo antes de gerar resumo.")
-        summary = await processing.summarize_text(source.body, body.profile, body.model)
+        if use_local:
+            generated = await asyncio.to_thread(
+                localfirst.format_text, source.body, body.model, body.profile
+            )
+            # Desktop emits a structured document, not fabricated Markdown.
+            summary = json.dumps(generated["document"], ensure_ascii=False)
+            title = str(generated["document"].get("title") or raw.title).strip()[:260]
+            attributes = {
+                "origin": "localfirst_structured_format",
+                "provider": generated["provider"],
+                "engine": body.model, "model": generated["model"],
+                "profile": body.profile, "source_text_id": source.id,
+                "structure": "localfirst-json-v1",
+            }
+        else:
+            if not processing.configured():
+                raise HTTPException(503, "Configure o motor e seu aviso de custo antes de gerar resumo.")
+            summary = await processing.summarize_text(source.body, body.profile, body.model)
+            title = (raw.title + " — Resumo")[:260]
+            attributes = {
+                "origin": "web_cloud_summary", "provider": "OpenAI",
+                "engine": body.model, "profile": body.profile,
+                "source_text_id": source.id,
+            }
+        if not summary.strip() or len(summary) > MAX_BODY:
+            raise HTTPException(413, "A prévia excede o limite da Biblioteca.")
         stamp = milliseconds()
         document = Entity(
             id=uid(), workspace_id=workspace_id, kind="document.preview",
-            title=(raw.title + " — Resumo")[:260], body=summary,
+            title=title, body=summary,
             source_id=raw.id, parent_id=None, revision=1,
-            created_ms=stamp, updated_ms=stamp,
-            attributes={"origin": "web_cloud_summary", "provider": "OpenAI",
-                        "engine": body.model, "profile": body.profile,
-                        "source_text_id": source.id},
+            created_ms=stamp, updated_ms=stamp, attributes=attributes,
         )
         db.add(document)
         db.flush()

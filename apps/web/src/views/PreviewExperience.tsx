@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -33,7 +33,57 @@ function illustrativeBlocks(body:string):Block[]{
       text:excerpt||"Exemplo de trecho original para demonstrar a disposição do painel de leitura.",highlight:true},
   ];
 }
+function readStructuredDocument(raw:string): Record<string,unknown>|null{
+  try{
+    const value:unknown=JSON.parse(raw);
+    if(value&&typeof value==="object"&&!Array.isArray(value)&&Array.isArray((value as {blocks?:unknown}).blocks))
+      return value as Record<string,unknown>;
+  }catch{/* Existing Markdown documents remain supported. */}
+  return null;
+}
+function structuredText(value:unknown):string{
+  if(typeof value==="string")return value;
+  if(Array.isArray(value))return value.map(x=>"• "+String(x)).join("\n");
+  if(value&&typeof value==="object")return Object.entries(value).map(([k,v])=>k+": "+String(v)).join("\n");
+  return "";
+}
+function notebookMarkdown(body:string):string{
+  const doc=readStructuredDocument(body);
+  if(!doc)return body;
+  const parts:string[]=[];
+  if(typeof doc.objective==="string"&&doc.objective.trim())parts.push("## Objetivo\n"+doc.objective);
+  for(const item of (doc.blocks as Array<Record<string,unknown>>).slice(0,80)){
+    if(!item||typeof item!=="object")continue;
+    const heading=typeof item.heading==="string"&&item.heading.trim()?item.heading:String(item.type??"Tópico");
+    const detail=structuredText(item.content);
+    const trail=[item.speaker,item.timestamp].filter(x=>typeof x==="string"&&x).join(" · ");
+    parts.push("## "+heading+"\n"+(trail?"_"+trail+"_\n":"")+detail);
+  }
+  if(Array.isArray(doc.jargon)&&doc.jargon.length)
+    parts.push("## Glossário\n"+doc.jargon.map(x=>"- "+String(x.term??"")+": "+String(x.meaning??"")).join("\n"));
+  return parts.join("\n\n");
+}
 function realBlocks(doc:VisualDocument):Block[]{
+  const structure=readStructuredDocument(doc.body);
+  if(structure){
+    const blocks:Block[]=[];
+    const entries=(structure.blocks as Array<Record<string,unknown>>).slice(0,58);
+    if(typeof structure.objective==="string"&&structure.objective.trim())
+      blocks.push({heading:"Objetivo",tag:"OBJETIVO",icon:<Target size={17}/>,text:structure.objective,highlight:true});
+    for(const entry of entries){
+      if(!entry||typeof entry!=="object")continue;
+      const type=String(entry.type??"section");
+      const heading=typeof entry.heading==="string"&&entry.heading.trim()?entry.heading:type.replaceAll("_"," ");
+      const trail=[entry.speaker,entry.timestamp].filter(x=>typeof x==="string"&&x).join(" · ");
+      const content=structuredText(entry.content);
+      blocks.push({heading,tag:type.toUpperCase(),icon:type==="risk"?<AlertTriangle size={17}/>:type==="question"?<CircleHelp size={17}/>:<FileText size={17}/>,
+        text:(trail?trail+"\n":"")+content,danger:type==="risk",highlight:type==="objective"});
+    }
+    if(Array.isArray(structure.jargon)&&structure.jargon.length)
+      blocks.push({heading:"Glossário",tag:"JARGÃO",icon:<BookOpen size={17}/>,
+        text:structure.jargon.map(x=>String(x.term??"")+": "+String(x.meaning??"")).join("\n")});
+    return blocks;
+  }
   if(doc.example)return illustrativeBlocks(doc.body);
   const lines=doc.body.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
   if(!lines.length)return [{heading:"Documento",tag:"SECÇÃO",icon:<FileText size={17}/>,text:"Documento sem corpo textual."}];
@@ -83,7 +133,7 @@ export function DocumentReader({doc,ws,accountId,onBack,onNotebook}:{
         destination=created.id;
       }
       if(!destination) {setModalMessage("Escolha um Caderno válido.");return}
-      await webApi.create(ws,{kind:"notebook.note",title:doc.title,body:doc.body,parent_id:destination,
+      await webApi.create(ws,{kind:"notebook.note",title:doc.title,body:notebookMarkdown(doc.body),parent_id:destination,
         source_id:doc.id,attributes:{origin:"web_preview_to_notebook"}});
       await qc.invalidateQueries({queryKey:["entities",accountId,ws]});
       setShowModal(false);onNotebook();
@@ -182,9 +232,19 @@ export function PreviewExperience({raw,cleanId,documents,ws,accountId,onRead}:{
   const [profile,setProfile]=useState("Detalhado");
   const [generating,setGenerating]=useState(false);
   const [status,setStatus]=useState("");
+  const localMode=!!processing.data?.localfirst_ready;
+  const formatEngines=processing.data?.localfirst_format_engines??[];
+  const selectedEngine=formatEngines.find(x=>x.id===model);
+  const localProviders=[...new Set(formatEngines.map(x=>x.provider))];
+  useEffect(()=>{
+    if(!processing.data?.localfirst_ready)return;
+    const preferred=processing.data.localfirst_format_engines?.find(x=>x.id==="deepseek"&&x.ready)
+      ??processing.data.localfirst_format_engines?.find(x=>x.ready);
+    if(preferred){setProvider(preferred.provider);setModel(preferred.id);setProfile("detalhado")}
+  },[processing.data?.localfirst_ready]);
   const models:Record<string,string[]>={"OpenAI":["gpt-4.1-mini"]};
   async function runGeneration(){
-    if(generating||!cloudConsent||!processing.data?.openai_ready)return;
+    if(generating||!cloudConsent||!(localMode?selectedEngine?.ready:processing.data?.openai_ready))return;
     setGenerating(true);setStatus("Gerando resumo real a partir da transcrição…");setError("");
     try{
       const doc=await webApi.generatePreview(ws,raw.id,cleanId,profile,model);
@@ -221,28 +281,38 @@ export function PreviewExperience({raw,cleanId,documents,ws,accountId,onRead}:{
       <div className="preview-composer-grid">
         <label><span>Motor de formatação</span><span>Provedor</span>
           <select value={provider} aria-label="Provedor de formatação"
-            onChange={e=>{setProvider(e.currentTarget.value);setModel(models[e.currentTarget.value][0])}}>
-            {Object.keys(models).map((x)=><option key={x}>{x}</option>)}
+            onChange={e=>{const name=e.currentTarget.value;setProvider(name);
+              setModel(localMode?(formatEngines.find(x=>x.provider===name&&x.ready)?.id
+                ??formatEngines.find(x=>x.provider===name)?.id??""):models[name][0])}}>
+            {localMode?localProviders.map(x=><option key={x} value={x}>{x}</option>)
+              :Object.keys(models).map(x=><option key={x}>{x}</option>)}
           </select>
           <span>Modelo</span>
           <select value={model} aria-label="Modelo de formatação"
             onChange={e=>setModel(e.currentTarget.value)}>
-            {models[provider].map(x=><option key={x}>{x}</option>)}
+            {localMode?formatEngines.filter(x=>x.provider===provider).map(x=>
+              <option key={x.id} value={x.id} disabled={!x.ready}>{x.label}{x.ready?"":" — sem credencial"}</option>)
+              :models[provider].map(x=><option key={x}>{x}</option>)}
           </select>
         </label>
         <div className="preview-composer-profile">
           <span>Perfil</span><label htmlFor="preview-profile">Tipo de organização</label>
           <select id="preview-profile" value={profile} onChange={e=>setProfile(e.currentTarget.value)}>
-            {["Detalhado","Resumido","Técnico","Ações e decisões"].map(x=><option key={x}>{x}</option>)}
+            {localMode?[
+              ["detalhado","Detalhado"],["resumo_tecnico","Resumo técnico"],["estudo","Estudo"]
+             ].map(([id,label])=><option key={id} value={id}>{label}</option>):
+             ["Detalhado","Resumido","Técnico","Ações e decisões"].map(x=><option key={x}>{x}</option>)}
           </select>
           <p className="preview-profile-tip">Dica: o perfil define como o conteúdo será organizado. Após gerar, a prévia abre automaticamente.</p>
         </div>
       </div>
-      <div className="preview-engine-info"><span>{processing.data?.openai_ready?"O texto será processado pelo OpenAI. A transcrição RAW será preservada.":"Geração indisponível até configurar OPENAI_API_KEY no backend."}</span><strong>Custo estimado indisponível</strong></div>
+      <div className="preview-engine-info"><span>{localMode?
+        (selectedEngine?.ready?"O documento será estruturado pelo motor original do Local First. O RAW permanece preservado.":"A chave deste motor não está disponível no cofre do Windows.")
+        :processing.data?.openai_ready?"O texto será processado pela OpenAI e o RAW preservado.":"Geração indisponível: provedor não configurado no backend."}</span><strong>Custo conforme provedor</strong></div>
       <div className="engine-info">{processing.data?.cost_notice??"Consulte as tarifas antes de gerar."}</div>
-      <label className="engine-info"><input type="checkbox" checked={cloudConsent} onChange={e=>setCloudConsent(e.target.checked)}/> Autorizo o envio do texto desta transcrição ao OpenAI para gerar o resumo. Pode haver cobrança externa.</label>
+      <label className="engine-info"><input type="checkbox" checked={cloudConsent} onChange={e=>setCloudConsent(e.target.checked)}/> Autorizo enviar este texto ao provedor {localMode?(selectedEngine?.provider??"selecionado"):"OpenAI"} para gerar a prévia. Pode haver cobrança externa.</label>
       <div className="preview-composer-actions">
-        <button disabled={generating||!cloudConsent||!processing.data?.openai_ready} onClick={()=>void runGeneration()}>{generating?<><span className="spinner"/> A gerar prévia...</>:"Gerar prévia"}</button>
+        <button disabled={generating||!cloudConsent||!(localMode?selectedEngine?.ready:processing.data?.openai_ready)} onClick={()=>void runGeneration()}>{generating?<><span className="spinner"/> A gerar prévia...</>:"Gerar prévia"}</button>
         <span>Somente após sua confirmação o texto será enviado ao provedor.</span>
       </div>
       {status&&<div className="preview-status" role="status">{status}</div>}

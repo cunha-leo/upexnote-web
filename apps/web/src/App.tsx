@@ -186,7 +186,7 @@ export default function App(){
             <SupportView/>
           </div>
           <div className={"view-pane"+(view==="settings"?"":" hidden")}>
-            <SettingsView appearance={appearance}/>
+            <SettingsView appearance={appearance} ws={workspace.id} accountId={session.user.id}/>
           </div>
         </div>
       </main>

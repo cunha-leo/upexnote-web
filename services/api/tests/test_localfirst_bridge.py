@@ -1,0 +1,154 @@
+"""Regression: Local First engines, real API persistence, CSRF and isolation.
+
+Provider calls are mocked; credential values never enter test fixtures.
+"""
+import json
+import uuid
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import create_app
+from app import localfirst
+
+
+@pytest.fixture
+def local_client(tmp_path, monkeypatch):
+    monkeypatch.setattr(localfirst, "enabled", lambda: True)
+    monkeypatch.setattr(localfirst, "engines", lambda: {
+        "transcription": [{
+            "id": "assemblyai", "provider": "assemblyai", "model": "universal-3-5-pro",
+            "label": "AssemblyAI", "info": "", "ready": True, "recommended": True,
+        }],
+        "formatting": [{
+            "id": "deepseek", "provider": "deepseek", "model": "deepseek-flash",
+            "label": "DeepSeek", "info": "", "ready": True, "recommended": True,
+        }],
+        "credentials": [{"name": "ASSEMBLYAI_API_KEY", "ready": True}],
+        "storage": {"mode": "local-first", "directory": str(tmp_path), "organize": True},
+    })
+    app = create_app(
+        "sqlite+pysqlite:///" + (tmp_path / "localfirst-test.sqlite3").as_posix(),
+        "localfirst-integration-fixture-" + "s" * 48,
+    )
+    with TestClient(app) as client:
+        response = client.post("/api/v1/auth/register", json={
+            "email": "local-bridge@example.test", "password": "non-real-qa-fixture-password",
+            "display_name": "Local Bridge QA",
+        })
+        assert response.status_code == 201, response.text
+        session = response.json()
+        yield client, session["workspaces"][0]["id"], session["csrf"]
+
+
+def test_local_first_transcription_and_structured_preview_persist(local_client, monkeypatch):
+    c, ws, csrf = local_client
+    calls = []
+    monkeypatch.setattr(localfirst, "transcribe_file", lambda path, model: (
+        calls.append(("stt", model, path.stat().st_size)) or {
+            "raw": "[0.0s -> 1.8s] reunião de qualidade",
+            "clean": "Reunião de qualidade",
+            "provider": "assemblyai", "engine": "assemblyai", "model": "universal-3-5-pro",
+            "duration_s": 2.0, "cost_usd": 0.0001, "language": "pt",
+        }
+    ))
+    doc = {
+        "title": "Registro da reunião", "objective": "Validar o produto",
+        "blocks": [{"id": "b1", "type": "action", "heading": "Próxima etapa",
+                    "content": "Executar homologação real", "speaker": None, "timestamp": None}],
+        "jargon": [], "engine": "deepseek", "model": "deepseek-flash", "profile": "detalhado",
+    }
+    monkeypatch.setattr(localfirst, "format_text", lambda text, model, profile: (
+        calls.append(("format", model, profile)) or {
+            "document": doc, "provider": "deepseek", "engine": "deepseek",
+            "model": "deepseek-flash", "profile": profile, "usage": {},
+        }
+    ))
+    base = f"/api/v1/workspaces/{ws}"
+    caps = c.get(base + "/processing/capabilities")
+    assert caps.status_code == 200
+    assert caps.json()["localfirst_ready"] is True
+    assert len(caps.json()["localfirst_engines"]) == 1
+
+    headers = {
+        "X-File-Name": "fixture.wav", "Content-Type": "audio/wav",
+        "X-Operation-Id": str(uuid.uuid4()), "X-CSRF-Token": csrf,
+    }
+    endpoint = base + "/processing/transcribe?model=assemblyai"
+    media = b"RIFF" + b"0" * 64
+    assert c.post(endpoint, headers=headers, content=media).status_code == 422
+    assert calls == []
+    assert c.post(endpoint, headers={**headers, "X-Consent-Cloud": "yes", "X-CSRF-Token": "wrong"},
+                  content=media).status_code == 403
+    assert calls == []
+
+    uploaded = c.post(endpoint, headers={**headers, "X-Consent-Cloud": "yes"}, content=media)
+    assert uploaded.status_code == 201, uploaded.text
+    raw = uploaded.json()
+    assert raw["kind"] == "transcript.raw"
+    assert raw["attributes"]["provider"] == "assemblyai"
+    assert raw["attributes"]["media_persisted"] is False
+    assert raw["body"].startswith("[0.0s")
+    again = c.post(endpoint, headers={**headers, "X-Consent-Cloud": "yes"}, content=media)
+    assert again.status_code == 201 and again.json()["id"] == raw["id"]
+    assert [x[0] for x in calls] == ["stt"]
+
+    clean_result = c.get(base + "/entities?kind=transcript.clean")
+    assert clean_result.status_code == 200
+    clean = clean_result.json()["items"][0]
+    assert clean["source_id"] == raw["id"]
+
+    payload = {
+        "raw_id": raw["id"], "clean_id": clean["id"],
+        "operation_id": str(uuid.uuid4()), "profile": "detalhado",
+        "model": "deepseek", "confirm_cloud": True,
+    }
+    preview = c.post(base + "/processing/preview", headers={"X-CSRF-Token": csrf}, json=payload)
+    assert preview.status_code == 201, preview.text
+    summary = preview.json()
+    assert summary["kind"] == "document.preview"
+    assert summary["source_id"] == raw["id"]
+    assert summary["attributes"]["structure"] == "localfirst-json-v1"
+    assert json.loads(summary["body"])["blocks"][0]["heading"] == "Próxima etapa"
+    assert [x[0] for x in calls] == ["stt", "format"]
+
+    note = c.post(base + "/entities", headers={"X-CSRF-Token": csrf}, json={
+        "id": str(uuid.uuid4()), "operation_id": str(uuid.uuid4()),
+        "kind": "notebook.note", "title": summary["title"], "body": "## Próxima etapa\nExecutar homologação real",
+        "source_id": summary["id"], "attributes": {},
+    })
+    assert note.status_code == 201, note.text
+    assert note.json()["source_id"] == summary["id"]
+    assert c.get(base + "/entities/" + note.json()["id"]).json()["body"].endswith("homologação real")
+    assert c.get(base + "/entities/" + raw["id"]).json()["body"] == raw["body"]
+
+
+def test_localfirst_bridge_disabled_without_optin(monkeypatch):
+    monkeypatch.delenv("UPEXNOTE_LOCALFIRST_BRIDGE", raising=False)
+    assert localfirst.enabled() is False
+    monkeypatch.setenv("UPEXNOTE_LOCALFIRST_BRIDGE", "true")
+    monkeypatch.setenv("APP_ENV", "production")
+    assert localfirst.enabled() is False
+
+
+def test_localfirst_credential_update_requires_csrf_and_does_not_return_secret(local_client, monkeypatch):
+    c, ws, csrf = local_client
+    calls = []
+    def fake_update(name, secret):
+        calls.append((name, secret))
+        return {"name": name, "ready": True}
+    monkeypatch.setattr(localfirst, "update_credential", fake_update)
+    endpoint = f"/api/v1/workspaces/{ws}/localfirst/credential"
+    payload = {"name": "DEEPSEEK_API_KEY", "secret": "non-real-synthetic-credential"}
+    forbidden = c.post(endpoint, json=payload)
+    assert forbidden.status_code == 403
+    assert calls == []
+    invalid = c.post(endpoint, json={"name": "UPEXNOTE_PG_PASSWORD", "secret": "any"},
+                     headers={"X-CSRF-Token": csrf})
+    assert invalid.status_code == 422
+    assert calls == []
+    result = c.post(endpoint, json=payload, headers={"X-CSRF-Token": csrf})
+    assert result.status_code == 200, result.text
+    assert result.json() == {"name": "DEEPSEEK_API_KEY", "ready": True}
+    assert "secret" not in result.text
+    assert calls == [("DEEPSEEK_API_KEY", "non-real-synthetic-credential")]

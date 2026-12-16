@@ -1,4 +1,7 @@
-import { Eye } from "lucide-react";
+import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Eye, EyeOff } from "lucide-react";
+import { webApi } from "../lib/api";
 import { THEMES, type Density, type Theme } from "../lib/appearance";
 
 type Appearance = {
@@ -21,16 +24,65 @@ const CREDENTIALS = [
   ["Groq API Key", "Transcrição Whisper V3/Turbo · console.groq.com; requer chave Groq"],
 ] as const;
 
+const CREDENTIAL_IDS=[
+  "ASSEMBLYAI_API_KEY","OPENAI_API_KEY","DEEPGRAM_API_KEY",
+  "DEEPSEEK_API_KEY","GROK_API_KEY","ANTHROPIC_API_KEY",
+  "GEMINI_API_KEY","ELEVENLABS_API_KEY","GROQ_API_KEY",
+] as const;
+
 /**
  * Espelho de Definições da edição Desktop Personal v0.45.
  * Estrutura canónica (App.tsx do Desktop):
  * AppearanceCard → TypographyCard → SettingsView → StorageSettingsCard.
  * Não existe "Conta Web" nem secções novas nesta vista.
  *
- * Os campos de credenciais e diretório são apenas representação visual:
- * nunca se recolhem chaves nem se afirma acesso ao filesystem local.
+ * No modo Local First, consulta status e pasta sem devolver chaves ao browser.
+ * Novas chaves digitadas são enviadas exclusivamente à API loopback 127.0.0.1
+ * e guardadas pelo worker no cofre nativo do Windows, nunca na VPS.
  */
-export function SettingsView({appearance}:{appearance:Appearance}){
+export function SettingsView({appearance,ws,accountId}:{
+  appearance:Appearance;ws:string;accountId:string;
+}){
+  const capabilities=useQuery({
+    queryKey:["processing-capabilities",accountId,ws],
+    queryFn:()=>webApi.processingCapabilities(ws),
+  });
+  const local=!!capabilities.data?.localfirst_ready;
+  const storage=capabilities.data?.localfirst_storage;
+  const [folder,setFolder]=useState("");
+  const [organize,setOrganize]=useState(true);
+  const [saving,setSaving]=useState(false);
+  const [status,setStatus]=useState("");
+  const [credentialDrafts,setCredentialDrafts]=useState<Record<string,string>>({});
+  const [credentialVisible,setCredentialVisible]=useState<Record<string,boolean>>({});
+  const [savingCredential,setSavingCredential]=useState("");
+  const [credentialStatus,setCredentialStatus]=useState("");
+  useEffect(()=>{
+    if(!storage)return;
+    setFolder(storage.directory);setOrganize(storage.organize);
+  },[storage?.directory,storage?.organize]);
+  async function saveStorage(directory=folder,sort=organize){
+    if(!local||saving)return;
+    setSaving(true);setStatus("");
+    try{
+      await webApi.updateLocalfirstSettings(ws,directory,sort);
+      await capabilities.refetch();
+      setStatus("Pasta padrão atualizada no Local First. As próximas transcrições usarão esta configuração.");
+    }catch(e){setStatus(e instanceof Error?e.message:"Não foi possível atualizar a pasta.");}
+    finally{setSaving(false)}
+  }
+  async function saveCredential(name:string){
+    const secret=credentialDrafts[name]??"";
+    if(!local||savingCredential||!secret.trim())return;
+    setSavingCredential(name);setCredentialStatus("");
+    try{
+      await webApi.updateLocalfirstCredential(ws,name,secret);
+      setCredentialDrafts(current=>({...current,[name]:""}));
+      await capabilities.refetch();
+      setCredentialStatus("Credencial guardada no cofre do Windows. Nenhum valor foi exibido ou copiado para a VPS.");
+    }catch(e){setCredentialStatus(e instanceof Error?e.message:"Não foi possível guardar a credencial.");}
+    finally{setSavingCredential("")}
+  }
   return <div className="desktop-settings">
     <section className="card">
       <h2>APARÊNCIA</h2>
@@ -120,59 +172,93 @@ export function SettingsView({appearance}:{appearance:Appearance}){
     <section className="card desktop-credential-panel">
       <h2>DEFINIÇÕES — CHAVES E CREDENCIAIS</h2>
       <p className="muted desktop-settings-intro">
-        No Desktop, as chaves são guardadas no cofre do Windows. Nesta edição Web, os motores serão ligados com credenciais protegidas no servidor; nenhuma chave local é importada automaticamente ou apresentada aqui.
+        {local
+          ?"O Local First consulta as credenciais do Windows sem mostrar os valores. Para substituir uma chave, digite-a abaixo e clique Guardar; ela será enviada somente ao backend local e guardada no mesmo cofre do Desktop."
+          :"No SaaS hospedado, as credenciais dependem do cofre do servidor. As chaves do Windows não são copiadas para a VPS."}
       </p>
-      {CREDENTIALS.map(([name,hint])=><div className="field cred desktop-cred" key={name}>
+      {CREDENTIALS.map(([name,hint],index)=><div className="field cred desktop-cred" key={name}>
         <div className="cred-head">
-          <label>{name}</label><span className="badge warn">Configuração Web pendente</span>
+          <label>{name}</label><span className={"badge"+(local&&capabilities.data?.localfirst_credentials?.find(x=>x.name===CREDENTIAL_IDS[index])?.ready?" ok":" warn")}>
+            {local?(capabilities.data?.localfirst_credentials?.find(x=>x.name===CREDENTIAL_IDS[index])?.ready?"Configurada no Windows":"Sem credencial"):"Configuração Web pendente"}
+          </span>
         </div>
         <div className="row">
           <div className="secret-input desktop-visual-secret">
-            <input type="text" readOnly disabled placeholder="Cola aqui o valor…" aria-label={name}
-              title="Representação visual: nenhuma chave é recolhida nesta versão Web"/>
-            <span className="desktop-visual-eye" aria-hidden="true"><Eye size={17}/></span>
+            <input type={credentialVisible[CREDENTIAL_IDS[index]]?"text":"password"}
+              disabled={!local} value={credentialDrafts[CREDENTIAL_IDS[index]]??""}
+              onChange={e=>{const value=e.currentTarget.value;setCredentialDrafts(current=>({...current,[CREDENTIAL_IDS[index]]:value}))}}
+              placeholder={local?"Cole a nova chave para substituir ou configurar":"Credencial Web indisponível"} aria-label={name}
+              autoComplete="off" spellCheck={false}
+              title="A chave só é enviada ao backend deste computador quando clicar Guardar"/>
+            <button type="button" className="desktop-visual-eye" disabled={!local}
+              title={credentialVisible[CREDENTIAL_IDS[index]]?"Ocultar chave digitada":"Mostrar chave digitada"}
+              aria-label={credentialVisible[CREDENTIAL_IDS[index]]?"Ocultar chave digitada":"Mostrar chave digitada"}
+              onClick={()=>setCredentialVisible(current=>({...current,[CREDENTIAL_IDS[index]]:!current[CREDENTIAL_IDS[index]]}))}>
+              {credentialVisible[CREDENTIAL_IDS[index]]?<EyeOff size={17}/>:<Eye size={17}/>}
+            </button>
           </div>
-          <button type="button" disabled title="BYOK Web indisponível">Guardar</button>
+          <button type="button" disabled={!local||!!savingCredential||!(credentialDrafts[CREDENTIAL_IDS[index]]??"").trim()}
+            onClick={()=>void saveCredential(CREDENTIAL_IDS[index])}>
+            {savingCredential===CREDENTIAL_IDS[index]?"Guardando…":"Guardar"}
+          </button>
         </div>
         <div className="engine-info">{hint}</div>
       </div>)}
+      {credentialStatus&&<div className="engine-info" role="status">{credentialStatus}</div>}
     </section>
 
     <section className="card desktop-storage-panel">
       <h2>TRANSCRIÇÕES — ONDE GUARDAR</h2>
       <p className="muted desktop-settings-intro">
-        Na edição Web, as transcrições e notas ficam na Biblioteca do teu workspace. Os originais de áudio e vídeo não são guardados na VPS. A escolha de pastas locais continua exclusiva do Desktop.
+        {local
+          ?"A pasta padrão é a mesma configurada no Local First. O worker salva RAW e CLEAN nessa estrutura, e a Biblioteca Web mantém os textos autorizados."
+          :"Na hospedagem Web, a Biblioteca guarda transcrições e notas. As pastas locais só podem ser configuradas no computador do usuário."}
       </p>
       <div className="field">
         <label>Armazenamento ativo</label>
-        <span className="badge">Biblioteca Web · workspace</span>
+        <span className="badge">{local?"Local First + Biblioteca Web":"Biblioteca Web · workspace"}</span>
+        {local&&storage?.directory_available===false&&
+          <div className="engine-info" role="status">
+            A pasta padrão do Desktop não está acessível neste momento. Enquanto isso,
+            as transcrições feitas pelo Web serão guardadas em {storage.fallback_directory}.
+            A configuração original do Desktop foi preservada.
+          </div>}
       </div>
       <div className="field">
         <label>Pasta padrão</label>
         <div className="row desktop-storage-picker">
-          <input type="text" readOnly value="Biblioteca Web / Transcrições"
-            title="Armazenamento no workspace da aplicação; sem acesso a pastas deste computador"/>
-          <button type="button" className="secondary" disabled>Escolher…</button>
-          <button type="button" className="secondary" disabled>Repor padrão</button>
+          <input type="text" readOnly={!local} value={local?folder:"Biblioteca Web / Transcrições"}
+            onChange={e=>setFolder(e.currentTarget.value)} aria-label="Pasta padrão"
+            title={local?"Caminho absoluto da pasta existente no computador Local First":"Biblioteca persistida no servidor"}/>
+          <button type="button" className="secondary" disabled={!local||saving||!folder.trim()}
+            onClick={()=>void saveStorage()}>{saving?"Guardando…":"Guardar padrão"}</button>
+          <button type="button" className="secondary" disabled={!local||saving||!storage?.default_directory}
+            onClick={()=>void saveStorage(storage?.default_directory??"")}>Repor padrão</button>
         </div>
-        <div className="engine-info">Pastas e sincronização com OneDrive/Google Drive continuam disponíveis no Desktop, não nesta edição Web.</div>
+        <div className="engine-info">{local
+          ?"Use um caminho absoluto de uma pasta existente neste computador. O RAW e CLEAN continuam sob controle do Local First; a pasta não é enviada à VPS."
+          :"Esta página não tem permissão para acessar pastas locais de visitantes."}</div>
+        {status&&<div className="engine-info" role="status">{status}</div>}
       </div>
       <div className="field">
         <label className="desktop-storage-toggle">
-          <input type="checkbox" checked={false} disabled aria-disabled="true"/>
-          <span>Organizar em subpastas por dia e motor (disponível no Desktop)</span>
+          <input type="checkbox" checked={local?organize:false} disabled={!local||saving}
+            onChange={e=>setOrganize(e.currentTarget.checked)}/>
+          <span>Organizar em subpastas por dia e motor</span>
         </label>
         <div className="engine-info">
-          Na edição Web, a organização é feita por workspace e pelos metadados do conteúdo. A criação de pastas locais não está disponível no navegador.
+          {local
+            ?"A opção será aplicada quando clicar em Guardar padrão, usando as mesmas definições do Desktop."
+            :"A organização do armazenamento do visitante não pode ser controlada pelo SaaS hospedado."}
         </div>
       </div>
       <div className="field">
         <label className="desktop-storage-toggle">
-          <input type="checkbox" checked={false} disabled aria-disabled="true"/>
-          <span>Partilhar eventos técnicos anónimos (não ativado no Web)</span>
+          <input type="checkbox" checked={local?!!storage?.telemetry:false} disabled aria-disabled="true"/>
+          <span>Partilhar eventos técnicos anónimos (controlado pelo Desktop)</span>
         </label>
         <div className="engine-info">
-          Esta opção pertence ao Desktop. A edição Web não declara telemetria anónima ativada sem uma configuração de privacidade própria.
+          O estado mostrado corresponde às Definições do Local First quando disponível; esta página Web não ativa telemetria.
         </div>
       </div>
     </section>
