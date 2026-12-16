@@ -120,11 +120,11 @@ export function SettingsView({appearance}:{appearance:Appearance}){
     <section className="card desktop-credential-panel">
       <h2>DEFINIÇÕES — CHAVES E CREDENCIAIS</h2>
       <p className="muted desktop-settings-intro">
-        Guardadas no Windows Credential Manager (o cofre encriptado do Windows), nunca em ficheiros nem no código. O valor nunca é mostrado depois de guardado.
+        No Desktop, as chaves são guardadas no cofre do Windows. Nesta edição Web, os motores serão ligados com credenciais protegidas no servidor; nenhuma chave local é importada automaticamente ou apresentada aqui.
       </p>
       {CREDENTIALS.map(([name,hint])=><div className="field cred desktop-cred" key={name}>
         <div className="cred-head">
-          <label>{name}</label><span className="badge warn">Não configurada</span>
+          <label>{name}</label><span className="badge warn">Configuração Web pendente</span>
         </div>
         <div className="row">
           <div className="secret-input desktop-visual-secret">
@@ -141,38 +141,38 @@ export function SettingsView({appearance}:{appearance:Appearance}){
     <section className="card desktop-storage-panel">
       <h2>TRANSCRIÇÕES — ONDE GUARDAR</h2>
       <p className="muted desktop-settings-intro">
-        Os transcripts são gravados na pasta que escolheres — a tua estrutura manda. Podes ainda trocar pontualmente no ecrã Transcrever ("Guardar em…").
+        Na edição Web, as transcrições e notas ficam na Biblioteca do teu workspace. Os originais de áudio e vídeo não são guardados na VPS. A escolha de pastas locais continua exclusiva do Desktop.
       </p>
       <div className="field">
         <label>Armazenamento ativo</label>
-        <span className="badge">Local nesta máquina</span>
+        <span className="badge">Biblioteca Web · workspace</span>
       </div>
       <div className="field">
         <label>Pasta padrão</label>
         <div className="row desktop-storage-picker">
-          <input type="text" readOnly value="G:\My Drive\Projects\upexflow\upexnote\storage\transcripts"
-            title="Referência visual da edição Desktop; a página Web não acede a esta pasta"/>
+          <input type="text" readOnly value="Biblioteca Web / Transcrições"
+            title="Armazenamento no workspace da aplicação; sem acesso a pastas deste computador"/>
           <button type="button" className="secondary" disabled>Escolher…</button>
           <button type="button" className="secondary" disabled>Repor padrão</button>
         </div>
-        <div className="engine-info">Dica: uma pasta no OneDrive ou Google Drive dá backup automático na nuvem.</div>
+        <div className="engine-info">Pastas e sincronização com OneDrive/Google Drive continuam disponíveis no Desktop, não nesta edição Web.</div>
       </div>
       <div className="field">
         <label className="desktop-storage-toggle">
-          <input type="checkbox" checked readOnly aria-disabled="true" onClick={e=>e.preventDefault()}/>
-          <span>Organizar em subpastas por dia e motor (ex.: 2026-07-14\assemblyai\)</span>
+          <input type="checkbox" checked={false} disabled aria-disabled="true"/>
+          <span>Organizar em subpastas por dia e motor (disponível no Desktop)</span>
         </label>
         <div className="engine-info">
-          Desligado: os ficheiros ficam diretamente na pasta padrão. O nome já inclui origem, data, motor e tipo, por isso identificam-se sozinhos.
+          Na edição Web, a organização é feita por workspace e pelos metadados do conteúdo. A criação de pastas locais não está disponível no navegador.
         </div>
       </div>
       <div className="field">
         <label className="desktop-storage-toggle">
-          <input type="checkbox" checked readOnly aria-disabled="true" onClick={e=>e.preventDefault()}/>
-          <span>Partilhar eventos técnicos anónimos</span>
+          <input type="checkbox" checked={false} disabled aria-disabled="true"/>
+          <span>Partilhar eventos técnicos anónimos (não ativado no Web)</span>
         </label>
         <div className="engine-info">
-          Envia apenas versão, motor, duração, custo estimado e códigos de erro. Nunca envia transcripts, áudio, vídeo ou caminhos de ficheiros.
+          Esta opção pertence ao Desktop. A edição Web não declara telemetria anónima ativada sem uma configuração de privacidade própria.
         </div>
       </div>
     </section>

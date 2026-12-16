@@ -123,7 +123,7 @@ export default function App(){
       <span className="tb-title">UpexNote</span>
       <span className="desktop-title-spacer"/>
       <span className="desktop-connection" title={offline?"Sem conexão":"Conectado à API Web"}>{offline?<WifiOff size={13}/>:<Wifi size={13}/>}</span>
-      <span className="tb-version">Web · desenvolvimento</span>
+      <span className="tb-version">Web · homologação</span>
     </header>
     <div className="layout">
       <aside className={"sidebar"+(collapsed?" collapsed":"")} aria-label="Navegação principal">
