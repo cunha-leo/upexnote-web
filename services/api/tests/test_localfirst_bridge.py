@@ -44,7 +44,7 @@ def local_client(tmp_path, monkeypatch):
 def test_local_first_transcription_and_structured_preview_persist(local_client, monkeypatch):
     c, ws, csrf = local_client
     calls = []
-    monkeypatch.setattr(localfirst, "transcribe_file", lambda path, model: (
+    monkeypatch.setattr(localfirst, "transcribe_file", lambda path, model, destination=None: (
         calls.append(("stt", model, path.stat().st_size)) or {
             "raw": "[0.0s -> 1.8s] reunião de qualidade",
             "clean": "Reunião de qualidade",
@@ -152,3 +152,68 @@ def test_localfirst_credential_update_requires_csrf_and_does_not_return_secret(l
     assert result.json() == {"name": "DEEPSEEK_API_KEY", "ready": True}
     assert "secret" not in result.text
     assert calls == [("DEEPSEEK_API_KEY", "non-real-synthetic-credential")]
+
+
+def test_one_off_destination_and_native_picker_do_not_modify_default(local_client, monkeypatch, tmp_path):
+    from urllib.parse import quote
+    client, workspace, csrf = local_client
+    destination = tmp_path / "Destino pontual com acentuação"
+    destination.mkdir()
+    calls = []
+
+    def fake_picker():
+        calls.append(("picker",))
+        return {"directory": str(destination), "cancelled": False}
+
+    def fake_transcribe(path, model, selected=None):
+        calls.append(("stt", model, selected, path.stat().st_size))
+        assert selected == str(destination)
+        # Mimics the original Local First worker writing two artifacts there.
+        (destination / "teste__2026-12-15__assemblyai__raw.txt").write_text("RAW", encoding="utf-8")
+        (destination / "teste__2026-12-15__assemblyai__clean.txt").write_text("CLEAN", encoding="utf-8")
+        return {
+            "raw": "RAW", "clean": "CLEAN", "engine": "assemblyai",
+            "provider": "assemblyai", "model": "universal-3-5-pro",
+            "storage_fallback": False, "destination_selected": True,
+        }
+
+    monkeypatch.setattr(localfirst, "pick_destination", fake_picker)
+    monkeypatch.setattr(localfirst, "transcribe_file", fake_transcribe)
+    base = f"/api/v1/workspaces/{workspace}"
+    picker_url = base + "/localfirst/pick-destination"
+    assert client.post(picker_url).status_code == 403
+    picker = client.post(picker_url, headers={"X-CSRF-Token": csrf})
+    assert picker.status_code == 200
+    assert picker.json() == {"directory": str(destination), "cancelled": False}
+    assert calls == [("picker",)]
+
+    url = base + "/processing/transcribe?model=assemblyai"
+    headers = {
+        "X-File-Name": "teste.wav", "Content-Type": "audio/wav",
+        "X-Operation-Id": str(uuid.uuid4()), "X-Consent-Cloud": "yes",
+        "X-Local-Destination": quote(str(destination), safe=""),
+        "X-CSRF-Token": csrf,
+    }
+    media = b"RIFF" + b"0" * 72
+    response = client.post(url, headers=headers, content=media)
+    assert response.status_code == 201, response.text
+    assert response.json()["attributes"]["destination_selected"] is True
+    assert calls[1] == ("stt", "assemblyai", str(destination), len(media))
+    files = {file.name for file in destination.iterdir()}
+    assert len(files) == 2
+    assert any(name.endswith("__raw.txt") for name in files)
+    assert any(name.endswith("__clean.txt") for name in files)
+    assert not any(path.is_dir() for path in destination.iterdir())
+    assert client.get(base + "/entities?kind=transcript.clean").json()["items"][0]["body"] == "CLEAN"
+
+
+def test_invalid_one_off_destination_rejected_before_provider_call(monkeypatch, tmp_path):
+    path = tmp_path / "media.wav"
+    path.write_bytes(b"RIFF")
+    import inspect
+    # Explicit folder validation belongs in the local bridge and happens before
+    # the worker or any paid provider can be called.
+    monkeypatch.setattr(localfirst, "call", lambda *args, **kwargs: pytest.fail("Provider must not be called"))
+    with pytest.raises(Exception) as error:
+        localfirst.transcribe_file(path, "assemblyai", str(tmp_path / "inexistente"))
+    assert getattr(error.value, "status_code", None) == 422

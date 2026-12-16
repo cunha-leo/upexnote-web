@@ -1,6 +1,6 @@
-import { type ChangeEvent, type FormEvent, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, FileText, FolderOpen, Link2 } from "lucide-react";
+import { CheckCircle2, Link2 } from "lucide-react";
 import { ErrorNotice } from "../components/Feedback";
 import { webApi } from "../lib/api";
 
@@ -19,8 +19,7 @@ export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:str
   const mediaPicker=useRef<HTMLInputElement>(null);
   const [mediaName,setMediaName]=useState("");
   const [destinationPath,setDestinationPath]=useState("");
-  const [destinationEdited,setDestinationEdited]=useState(false);
-  const [savingDestination,setSavingDestination]=useState(false);
+  const [selectingDestination,setSelectingDestination]=useState(false);
   const [destinationNotice,setDestinationNotice]=useState("");
   const [mediaFile,setMediaFile]=useState<File|null>(null);
   const [cloudConsent,setCloudConsent]=useState(false);
@@ -30,13 +29,10 @@ export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:str
   const [urlConsent,setUrlConsent]=useState(false);
   const [provider,setProvider]=useState("OpenAI");
   const [model,setModel]=useState("gpt-4o-transcribe");
-  const [importOpen,setImportOpen]=useState(false);
-  const [fileName,setFileName]=useState("");
-  const [title,setTitle]=useState("");
-  const [text,setText]=useState("");
-  const [busy,setBusy]=useState(false);
+   const [busy,setBusy]=useState(false);
   const [error,setError]=useState<unknown>(null);
   const [saved,setSaved]=useState(false);
+  const [successMessage,setSuccessMessage]=useState("");
   const localMode=!!processing.data?.localfirst_ready;
   const localEngines=processing.data?.localfirst_engines??[];
   const selectedEngine=localEngines.find(x=>x.id===model);
@@ -50,26 +46,18 @@ export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:str
     if(recommended){setProvider(recommended.provider);setModel(recommended.id)}
   },[processing.data?.localfirst_ready]);
 
-  useEffect(()=>{
-    if(!destinationEdited && processing.data?.localfirst_storage?.directory)
-      setDestinationPath(processing.data.localfirst_storage.directory);
-  },[processing.data?.localfirst_storage?.directory,destinationEdited]);
-
-  async function saveLocalDestination(){
-    if(!localMode||busy||savingDestination||!destinationEdited||!destinationPath.trim())return;
-    setSavingDestination(true);setDestinationNotice("");
+  async function chooseDestination(){
+    if(!localMode||busy||selectingDestination)return;
+    setSelectingDestination(true);setDestinationNotice("");
     try{
-      const current=processing.data?.localfirst_storage;
-      const result=await webApi.updateLocalfirstSettings(ws,destinationPath.trim(),current?.organize??true);
-      const updated=await processing.refetch();
-      if(updated.data?.localfirst_storage?.directory!==result.directory)
-        throw new Error("O servidor não confirmou o caminho. Confira as Definições.");
-      setDestinationPath(result.directory);
-      setDestinationEdited(false);
-      setDestinationNotice("Destino salvo e confirmado no Local First. As próximas transcrições usarão essa pasta.");
+      const result=await webApi.pickLocalfirstDestination(ws);
+      if(result.directory){
+        setDestinationPath(result.directory);
+        setDestinationNotice("Destino desta transcrição selecionado. RAW e CLEAN serão gravados diretamente aqui.");
+      }
     }catch(e){
-      setDestinationNotice("Não foi possível salvar o caminho: "+(e instanceof Error?e.message:"Verifique se a pasta existe e está acessível."));
-    }finally{setSavingDestination(false)}
+      setDestinationNotice("Não foi possível abrir o seletor do Windows: "+(e instanceof Error?e.message:"Verifique o backend local."));
+    }finally{setSelectingDestination(false)}
   }
   async function transcribeUrl(){
     if(busy||!urlConsent||!processing.data?.url_transcription_ready)return;
@@ -78,44 +66,28 @@ export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:str
       const name=new URL(videoUrl).pathname.split("/").at(-1)?.split("?")[0]||"Mídia pública";
       await webApi.transcribeUrl(ws,videoUrl,("Mídia pública — "+name).slice(0,260));
       await client.invalidateQueries({queryKey:["entities",accountId,ws]});
-      setSaved(true);setVideoUrl("");setUrlConsent(false);setUrlNotice(false);
+      setSaved(true);setSuccessMessage("Transcrição por URL salva na Biblioteca.");
+      setVideoUrl("");setUrlConsent(false);setUrlNotice(false);
     }catch(e){setError(e)}finally{setBusy(false)}
   }
-  async function chooseTextFile(event:ChangeEvent<HTMLInputElement>){
-    const file=event.currentTarget.files?.[0];
-    if(!file)return;
-    setError(null);
-    if(file.size>500000){
-      setError("Arquivo de texto acima do limite de 500 KB. Nenhum dado foi enviado.");
-      return;
-    }
-    const rawText=await file.text();
-    setTitle(file.name.replace(/\.[^.]+$/,""));
-    setFileName(file.name);setText(rawText);setImportOpen(true);setSaved(false);
-    event.currentTarget.value="";
-  }
-  async function submitMedia(){
+   async function submitMedia(){
     if(!mediaFile||!cloudConsent||busy)return;
     setBusy(true);setError(null);setSaved(false);
     try{
-      await webApi.transcribe(ws,mediaFile,model);
+      const chosen=destinationPath.trim();
+      await webApi.transcribe(ws,mediaFile,model,chosen||undefined);
       await client.invalidateQueries({queryKey:["entities",accountId,ws]});
       setSaved(true);setMediaFile(null);setMediaName("");setCloudConsent(false);
+      setSuccessMessage(localMode
+        ?"Transcrição concluída: RAW e CLEAN salvos na pasta e na Biblioteca."
+        :"Transcrição salva na Biblioteca.");
+      setDestinationNotice(localMode?(chosen
+        ?"RAW e CLEAN gravados diretamente na pasta escolhida."
+        :"RAW e CLEAN gravados na pasta padrão do Local First ou no destino de contingência, se necessário."):"");
+      setDestinationPath("");
     }catch(e){setError(e)}finally{setBusy(false)}
   }
-  async function save(event:FormEvent){
-    event.preventDefault();
-    if(busy||!title.trim()||!text.trim())return;
-    setBusy(true);setError(null);
-    try{
-      await webApi.create(ws,{kind:"transcript.raw",title:title.trim(),body:text,
-        attributes:{origin:"web_text_import",media_uploaded:false}});
-      await client.invalidateQueries({queryKey:["entities",accountId,ws]});
-      setSaved(true);setFileName("");setText("");setTitle("");setImportOpen(false);
-    }catch(e){setError(e)}
-    finally{setBusy(false)}
-  }
-  return <div className="desktop-transcribe">
+   return <div className="desktop-transcribe">
     <section className="card">
       <h2>TRANSCREVER</h2>
       <div className="field">
@@ -148,22 +120,21 @@ export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:str
           onClick={()=>void transcribeUrl()}>{busy?"Transcrevendo URL…":"Transcrever URL"}</button></div>
       </div>
       <div className="field">
-        <label htmlFor="desktop-output">Destino das transcrições — caminho local</label>
+        <label htmlFor="desktop-output">Guardar em (opcional — só desta vez)</label>
         <div className="row">
           <input id="desktop-output" type="text" value={localMode?destinationPath:""}
-            readOnly={!localMode} disabled={!localMode||savingDestination}
-            onChange={e=>{setDestinationPath(e.currentTarget.value);setDestinationEdited(true);setDestinationNotice("");}}
-            placeholder={localMode?"Digite ou cole o caminho completo da pasta":"Biblioteca Web / Transcrições"}
-            title="Salva o caminho no Local First, sem abrir seletor de pastas no Edge."/>
-          <button className="secondary" type="button"
-            disabled={!localMode||busy||savingDestination||!destinationEdited||!destinationPath.trim()}
-            onClick={()=>void saveLocalDestination()}>
-            {savingDestination?"Salvando…":"Salvar caminho"}
+            readOnly placeholder={localMode?"Vazio = pasta padrão das Definições":"Biblioteca Web"}
+            title="Destino pontual da transcrição atual; não altera as Definições."/>
+          <button className="secondary" type="button" disabled={!localMode||busy||selectingDestination}
+            onClick={()=>void chooseDestination()}>
+            {selectingDestination?"Escolhendo…":"Escolher..."}
           </button>
+          <button className="secondary" type="button" disabled={!localMode||busy||selectingDestination||!destinationPath}
+            onClick={()=>{setDestinationPath("");setDestinationNotice("");}}>Limpar</button>
         </div>
         <div className="engine-info">{localMode
-          ? "Digite ou cole o caminho absoluto de uma pasta existente e clique em Salvar caminho. A alteração é persistida no Local First e nas Definições. Sem upload e sem seletor do navegador."
-          : "No SaaS hospedado, as transcrições ficam na Biblioteca Web, sem acesso às pastas do computador."}</div>
+          ? "Escolha qualquer pasta acessível pelo seletor do Windows. Esta transcrição gravará RAW e CLEAN diretamente nessa pasta; as Definições permanecem iguais."
+          : "Na hospedagem Web, os documentos ficam na Biblioteca do seu workspace."}</div>
         {destinationNotice&&<div className="engine-info" role="status">{destinationNotice}</div>}
       </div>
       <div className="field desktop-engine-field">
@@ -193,39 +164,13 @@ export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:str
       <div className="engine-info">{processing.data?.cost_notice??"Consulte o custo informado pelo provedor antes de enviar dados."}</div>
       {mediaFile&&<label className="engine-info"><input type="checkbox" checked={cloudConsent} onChange={e=>setCloudConsent(e.target.checked)}/> Autorizo o processamento deste arquivo pelo motor {localMode?(selectedEngine?.label??"selecionado"):"OpenAI"} e sua eventual cobrança. {localMode?"O arquivo é lido apenas pelo backend local do meu computador; não passa pela VPS.":"O arquivo não será armazenado na VPS."} Limite: {Math.round(maxBytes/(1024*1024))} MB.</label>}
       <div className="row wrap desktop-transcribe-actions">
-        <button type="button" onClick={()=>void submitMedia()} disabled={busy||!mediaFile||!cloudConsent||!(localMode?selectedEngine?.ready:(provider==="OpenAI"&&processing.data?.openai_ready&&processing.data?.media_proxy_enabled))||mediaFile.size>maxBytes}>{busy?"Transcrevendo…":"Transcrever"}</button>
-        <button type="button" className="secondary desktop-raw-toggle"
-          onClick={()=>{setImportOpen(v=>!v);setSaved(false)}} aria-expanded={importOpen}>
-          <FileText size={14}/> Importar texto RAW
-        </button>
+        <button type="button" onClick={()=>void submitMedia()} disabled={busy||selectingDestination||!mediaFile||!cloudConsent||!(localMode?selectedEngine?.ready:(provider==="OpenAI"&&processing.data?.openai_ready&&processing.data?.media_proxy_enabled))||mediaFile.size>maxBytes}>{busy?"Transcrevendo…":"Transcrever"}</button>
       </div>
       {saved&&<div className="web-success" role="status">
-        <CheckCircle2 size={15}/> Transcrição RAW salva na Biblioteca.
+        <CheckCircle2 size={15}/> {successMessage}
         <button className="secondary" onClick={onLibrary}>Abrir Biblioteca</button>
       </div>}
-      {importOpen&&<form className="desktop-text-import" onSubmit={e=>void save(e)}>
-        <div className="field">
-          <label htmlFor="trans-title">Título da transcrição</label>
-          <input id="trans-title" required value={title} maxLength={260} placeholder="Título original"
-            onChange={e=>setTitle(e.currentTarget.value)}/>
-        </div>
-        <div className="field">
-          <label htmlFor="trans-content">Conteúdo RAW</label>
-          <textarea id="trans-content" required value={text} maxLength={500000}
-            placeholder="Cole o texto original ou selecione um arquivo .txt/.md"
-            onChange={e=>setText(e.currentTarget.value)}/>
-        </div>
-        <div className="row wrap">
-          <label className="secondary desktop-file-picker">
-            <FolderOpen size={14}/> {fileName||"Escolher .txt / .md"}
-            <input type="file" hidden accept=".txt,.md,text/plain,text/markdown" onChange={e=>void chooseTextFile(e)}/>
-          </label>
-          <button type="submit" disabled={busy||!title.trim()||!text.trim()}>{busy?"Salvando…":"Salvar RAW"}</button>
-          <button type="button" className="secondary" onClick={()=>setImportOpen(false)} disabled={busy}>Cancelar</button>
-          <span className="muted">{text.length.toLocaleString("pt-BR")} caracteres</span>
-        </div>
-      </form>}
-      {error!=null&&<ErrorNotice error={error}/>}
+       {error!=null&&<ErrorNotice error={error}/>}
     </section>
   </div>;
 }

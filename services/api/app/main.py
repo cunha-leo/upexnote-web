@@ -275,6 +275,17 @@ def create_app(database_url: str | None = None, session_secret: str | None = Non
                 "max_media_bytes": localfirst.MAX_LOCAL_MEDIA_BYTES if local else processing.MAX_MEDIA_BYTES,
                 "max_summary_chars": 65_000}
 
+    @app.post("/api/v1/workspaces/{workspace_id}/localfirst/pick-destination")
+    def localfirst_pick_destination(
+        workspace_id: str,
+        auth: tuple[User, AuthSession] = Depends(require_csrf),
+        db: Session = Depends(get_db),
+    ):
+        authorize(db, workspace_id, auth[0])
+        if environment == "production" or not localfirst.enabled():
+            raise HTTPException(404, "Seleção de pasta só disponível no computador local.")
+        return localfirst.pick_destination()
+
     @app.post("/api/v1/workspaces/{workspace_id}/localfirst/settings")
     def localfirst_settings(
         workspace_id: str, body: LocalFirstSettingsIn,
@@ -301,6 +312,7 @@ def create_app(database_url: str | None = None, session_secret: str | None = Non
     async def process_transcription(
         workspace_id: str, request: Request, model: str = "gpt-4o-transcribe",
         x_file_name: str | None = Header(default=None),
+        x_local_destination: str | None = Header(default=None),
         x_consent_cloud: str | None = Header(default=None),
         x_operation_id: str | None = Header(default=None),
         auth: tuple[User, AuthSession] = Depends(require_csrf),
@@ -332,6 +344,8 @@ def create_app(database_url: str | None = None, session_secret: str | None = Non
             raise HTTPException(413, "Arquivo acima do limite autorizado para o motor.")
         filename = unquote(x_file_name or "")
         mime = request.headers.get("content-type", "")
+        if not use_local and x_local_destination:
+            raise HTTPException(422, "O destino local só é aceito no computador.")
         if not use_local and model not in processing.STT_MODELS:
             raise HTTPException(422, "Motor de transcrição não habilitado.")
         if not use_local and not processing.configured():
@@ -358,7 +372,8 @@ def create_app(database_url: str | None = None, session_secret: str | None = Non
                         output.write(part)
                 if received == 0:
                     raise HTTPException(422, "O arquivo está vazio.")
-                result = await asyncio.to_thread(localfirst.transcribe_file, source, model)
+                destination = unquote(x_local_destination) if x_local_destination else None
+                result = await asyncio.to_thread(localfirst.transcribe_file, source, model, destination)
             text_result = result["raw"]
             if not text_result or len(text_result) > MAX_BODY:
                 raise HTTPException(413, "RAW resultante excede o limite da Biblioteca.")
@@ -375,7 +390,8 @@ def create_app(database_url: str | None = None, session_secret: str | None = Non
              "duration_s": result.get("duration_s"), "cost_usd": result.get("cost_usd"),
              "language": result.get("language"), "media_persisted": False,
              "local_first_storage": True,
-             "storage_fallback": bool(result.get("storage_fallback"))}
+             "storage_fallback": bool(result.get("storage_fallback")),
+             "destination_selected": bool(result.get("destination_selected"))}
             if result else
             {"origin": "web_cloud_stt", "provider": "OpenAI", "engine": model, "media_persisted": False}
         )

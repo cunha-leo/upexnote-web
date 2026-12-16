@@ -15,7 +15,42 @@ await page.route("**/processing/capabilities",async route=>{
   await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({
     openai_ready:true,media_proxy_enabled:true,cost_notice:"Simulação sintética QA: USD 0",
     transcription_models:["gpt-4o-transcribe"],summary_models:["gpt-4.1-mini"],
-    max_media_bytes:12582912,max_summary_chars:65000})});
+    max_media_bytes:12582912,max_summary_chars:65000,
+    localfirst_ready:true,localfirst_engines:[{id:"assemblyai",provider:"assemblyai",model:"universal-3-5-pro",
+      label:"AssemblyAI Universal-3.5 Pro",ready:true,recommended:true,info:"Teste"}],
+    localfirst_format_engines:[{id:"deepseek",provider:"DeepSeek",model:"deepseek-flash",
+      label:"DeepSeek",ready:true,recommended:true,info:"Teste"}],
+    localfirst_credentials:[],localfirst_storage:{mode:"local-first",
+      directory:"C:\\QA\\Pasta padrão",organize:false,directory_available:true}
+  })});
+});
+await page.route("**/localfirst/pick-destination",async route=>{
+  if(route.request().method()!=="POST")throw Error("Picker must use POST");
+  await route.fulfill({status:200,contentType:"application/json",
+    body:JSON.stringify({directory:"C:\\QA\\Pasta escolhida",cancelled:false})});
+});
+await page.route("**/processing/transcribe?*",async route=>{
+  const request=route.request();
+  if(request.headers()["x-consent-cloud"]!=="yes")throw Error("Consent missing");
+  if(decodeURIComponent(request.headers()["x-local-destination"]??"")!=="C:\\QA\\Pasta escolhida")
+    throw Error("One-off destination missing from request");
+  const u=new URL(request.url()),match=u.pathname.match(/\/workspaces\/([^/]+)\//);
+  if(!match)throw Error("Missing workspace");
+  const entityUrl=u.origin+"/api/v1/workspaces/"+match[1]+"/entities";
+  const headers={...request.headers(),"content-type":"application/json"};
+  const rawText="## Contexto\nReunião de demonstração QA.\n\n## Decisões\nPreservar RAW e CLEAN.\n\n## Próximos passos\nConferir o destino.";
+  const raw=await route.fetch({url:entityUrl,method:"POST",headers,
+    postData:JSON.stringify({id:randomUUID(),operation_id:randomUUID(),kind:"transcript.raw",
+      title:"Reunião de demonstração QA",body:rawText,
+      attributes:{origin:"qa_synthetic",provider:"AssemblyAI",destination_selected:true}})});
+  if(raw.status()!==201)throw Error("Synthetic RAW failed: "+raw.status());
+  const result=await raw.json();
+  const clean=await route.fetch({url:entityUrl,method:"POST",headers,
+    postData:JSON.stringify({id:randomUUID(),operation_id:randomUUID(),kind:"transcript.clean",
+      title:"Reunião de demonstração QA",body:rawText,source_id:result.id,
+      attributes:{origin:"qa_synthetic_clean"}})});
+  if(clean.status()!==201)throw Error("Synthetic CLEAN failed: "+clean.status());
+  await route.fulfill({status:201,contentType:"application/json",body:JSON.stringify(result)});
 });
 await page.route("**/processing/preview",async route=>{
   const request=route.request(),input=request.postDataJSON();
@@ -57,13 +92,22 @@ try {
   await page.getByRole("button",{name:"Criar conta",exact:true}).last().click();
   await page.locator(".desktop-transcribe").waitFor({timeout:15000});
   ensure(await page.getByText("Importar por URL").count()>0,"Missing URL section");
-  ensure(await page.locator("#desktop-provider option").count()>=3,"STT select unavailable");
+  ensure(await page.locator("#desktop-provider option").count()>=1,"STT select unavailable");
+  ensure(await page.getByRole("button",{name:"Importar texto RAW"}).count()===0,
+    "Invented RAW import button must be removed");
+  ensure(await page.getByText("Guardar em (opcional — só desta vez)").count()===1,
+    "One-off destination label missing");
   await shot("01-transcrever");
-  await page.getByRole("button",{name:"Importar texto RAW"}).click();
-  await page.locator("#trans-title").fill("Reunião de demonstração QA");
-  await page.locator("#trans-content").fill("## Contexto\nEsta é uma transcrição sintética para validar a interface.\n\n## Decisões\n- Manter a interface original\n- Preservar as camadas RAW e CLEAN\n\n## Próximos passos\nTestar a apresentação visual.");
-  await page.getByRole("button",{name:"Salvar RAW"}).click();
-  await page.getByText("Transcrição RAW salva na Biblioteca.").waitFor();
+  await page.locator(".desktop-transcribe").getByRole("button",{name:"Escolher...",exact:true}).last().click();
+  await page.waitForFunction(()=>document.querySelector("#desktop-output")?.value==="C:\\QA\\Pasta escolhida");
+  await page.locator("input[type=file][accept='audio/*,video/*']").setInputFiles({
+    name:"reuniao-sintetica.wav",mimeType:"audio/wav",buffer:Buffer.from("RIFF"+("0".repeat(80)))
+  });
+  await page.locator(".desktop-transcribe input[type=checkbox]").first().check();
+  await page.locator(".desktop-transcribe").getByRole("button",{name:"Transcrever",exact:true}).click();
+  await page.getByText("Transcrição concluída: RAW e CLEAN salvos na pasta e na Biblioteca.").waitFor();
+  ensure((await page.locator("#desktop-output").inputValue())==="",
+    "One-off folder must clear after transcription");
   await page.getByRole("button",{name:"Abrir Biblioteca"}).click();
   await page.getByText("Reunião de demonstração QA").waitFor();
   await shot("02-biblioteca");

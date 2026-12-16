@@ -71,10 +71,13 @@ try{
   await page.getByRole("button",{name:"Criar conta",exact:true}).last().click();
   await page.locator(".desktop-transcribe").waitFor();
   await page.screenshot({path:"qa/results/mvp-01-transcribe.png",fullPage:true});
-  await page.getByRole("button",{name:"Importar texto RAW"}).click();
-  await page.locator("#trans-title").fill("Reunião fictícia");
-  await page.locator("#trans-content").fill(textFixture);
-  await page.getByRole("button",{name:"Salvar RAW"}).click();
+  requireTrue(await page.getByRole("button",{name:"Importar texto RAW"}).count()===0,
+    "Invented RAW import button must not exist");
+  await page.locator("input[type=file][accept='audio/*,video/*']").setInputFiles({
+    name:"synthetic-first.wav",mimeType:"audio/wav",buffer:Buffer.from("RIFF"+("0".repeat(80)))
+  });
+  await page.locator(".desktop-transcribe input[type=checkbox]").check();
+  await page.locator(".desktop-transcribe").getByRole("button",{name:"Transcrever",exact:true}).click();
   await page.getByRole("button",{name:"Abrir Biblioteca"}).click();
   await page.locator("button.lib-row").first().click();
   await page.getByRole("button",{name:"Criar prévia"}).click();
@@ -114,7 +117,7 @@ try{
   await page.getByRole("button",{name:"Abrir Biblioteca"}).waitFor({timeout:15000});
   await page.screenshot({path:"qa/results/mvp-04-audio.png",fullPage:true});
   requireTrue(failures.length===0,"Browser errors: "+failures.join("; "));
-  console.log("MVP_BROWSER_QA_PASS: consent + text import + real API persistence + summary + notebook + public URL + media interaction");
+  console.log("MVP_BROWSER_QA_PASS: consent + synthetic audio + real API persistence + summary + notebook + public URL + media interaction");
 }catch(error){
   console.error("MVP_BROWSER_QA_FAIL",error);
   await page.screenshot({path:"qa/results/mvp-error.png",fullPage:true}).catch(()=>{});

@@ -84,6 +84,36 @@ def main() -> int:
         paths.save_settings(settings)
         result = {"directory": str(paths.effective_storage_dir()),
                   "organize": paths.organize_by_day_engine()}
+    elif action == "pick-destination":
+        # Native Windows directory dialog, not Chromium's restrictive
+        # File System Access picker. No change to Desktop default settings.
+        if os.name != "nt":
+            raise RuntimeError("Folder picker is available only on Windows.")
+        import tkinter as tk
+        from tkinter import filedialog
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            root.attributes("-topmost", True)
+            current = paths.effective_storage_dir()
+            starting = current if current.is_dir() else Path.home()
+            if not current.is_dir():
+                for candidate in (Path.home() / "OneDrive" / "Desktop",
+                                  Path.home() / "Desktop"):
+                    if candidate.is_dir():
+                        starting = candidate
+                        break
+            root.update()
+            chosen = filedialog.askdirectory(
+                title="Guardar o transcript em…",
+                initialdir=str(starting),
+                mustexist=True,
+                parent=root,
+            )
+            result = {"directory": str(Path(chosen).resolve()) if chosen else None,
+                      "cancelled": not bool(chosen)}
+        finally:
+            root.destroy()
     elif action == "transcribe":
         engine_id = request.get("engine", "")
         engine = ENGINES.get(engine_id)
@@ -95,28 +125,50 @@ def main() -> int:
         path = Path(request["file"])
         if not path.is_file():
             raise ValueError("Arquivo de entrada não encontrado.")
-        # Keep the original Desktop setting unchanged. When its mapped
-        # Google Drive is unavailable, use the existing repo-local
-        # transcripts directory for this Web operation only.
-        target = paths.effective_storage_dir()
-        fallback_used = not target.is_dir()
-        if fallback_used:
-            fallback = paths.TRANSCRIPTS_DIR
-            if paths.organize_by_day_engine():
-                fallback = fallback / date.today().isoformat() / engine_id
-            fallback.mkdir(parents=True, exist_ok=True)
-            paths.set_dest_override(fallback)
+        # Exactly the Desktop's --dest behaviour: explicit destination
+        # wins for this single transcription, without altering settings
+        # and without creating day/engine subfolders.
+        requested = request.get("destination")
+        if requested is not None and (not isinstance(requested, str) or len(requested) > 500):
+            raise ValueError("Destino inválido.")
+        fallback_used = False
+        selected_destination = None
+        if requested:
+            selected_destination = Path(requested).expanduser()
+            if not selected_destination.is_absolute() or not selected_destination.is_dir():
+                raise ValueError("A pasta escolhida não está acessível.")
+            selected_destination = selected_destination.resolve(strict=True)
+            paths.set_dest_override(selected_destination)
+        else:
+            target = paths.effective_storage_dir()
+            fallback_used = not target.is_dir()
+            if fallback_used:
+                fallback = paths.TRANSCRIPTS_DIR
+                if paths.organize_by_day_engine():
+                    fallback = fallback / date.today().isoformat() / engine_id
+                fallback.mkdir(parents=True, exist_ok=True)
+                paths.set_dest_override(fallback)
         STAGE = "assemblyai-engine-call"
         with contextlib.redirect_stdout(io.StringIO()):
             value = engine["run"](str(path), key, log=lambda _: None)
         STAGE = "assemblyai-engine-validation"
         if not value.get("ok"):
             raise ValueError("A transcrição não passou na validação do motor.")
-        STAGE = "read-local-raw"
+        STAGE = "read-local-raw-clean"
         raw_path = Path(value["raw_path"])
+        clean_path = Path(value["clean_path"])
+        if not raw_path.is_file() or not clean_path.is_file():
+            raise RuntimeError("RAW e CLEAN não foram gravados pelo motor.")
+        if selected_destination is not None:
+            # Verify both artifacts are directly in the selected directory,
+            # not in a day/engine subfolder or a fallback location.
+            if raw_path.resolve().parent != selected_destination or clean_path.resolve().parent != selected_destination:
+                raise RuntimeError("O motor não respeitou o destino escolhido.")
+        raw_text = raw_path.read_text(encoding="utf-8")
+        clean_text = clean_path.read_text(encoding="utf-8")
         result = {
-            "raw": raw_path.read_text(encoding="utf-8"),
-            "clean": value.get("clean_text") or "",
+            "raw": raw_text,
+            "clean": clean_text,
             "engine": engine_id,
             "provider": engine["provider"],
             "model": engine["model"],
@@ -125,6 +177,7 @@ def main() -> int:
             "cost_usd": value.get("cost"),
             "transcription_saved_local": True,
             "storage_fallback": fallback_used,
+            "destination_selected": selected_destination is not None,
         }
         paths.set_dest_override(None)
     elif action == "format":

@@ -62,6 +62,12 @@ def engines() -> dict:
     return call("engines", timeout=30)
 
 
+def pick_destination() -> dict:
+    # Interactive native Windows dialog, called only by an authenticated
+    # loopback browser action. No Desktop settings or files are changed.
+    return call("pick-destination", timeout=300)
+
+
 def update_settings(directory: str, organize: bool) -> dict:
     return call("settings-update", directory=directory, organize=organize, timeout=30)
 
@@ -73,13 +79,28 @@ def update_credential(name: str, secret: str) -> dict:
     return call("credential-update", name=name, secret=secret, timeout=30)
 
 
-def transcribe_file(path: Path, engine: str) -> dict:
-    """Process a staged local file without loading it into RAM again."""
+def transcribe_file(path: Path, engine: str, destination: str | None = None) -> dict:
+    """Transcribe to an optional per-run folder, leaving Desktop defaults intact."""
     if not path.is_file():
         raise HTTPException(422, "Arquivo local não encontrado.")
     if path.stat().st_size > MAX_LOCAL_MEDIA_BYTES:
         raise HTTPException(413, "Arquivo maior que o limite local de 1 GB.")
-    return call("transcribe", file=str(path), engine=engine, timeout=1800)
+    if destination:
+        folder = Path(destination).expanduser()
+        # Fail before any paid provider call when a chosen folder is missing.
+        if not folder.is_absolute() or not folder.is_dir():
+            raise HTTPException(422, "A pasta escolhida não existe ou não está acessível.")
+        destination = str(folder.resolve(strict=True))
+        # Prove this exact folder is writable BEFORE charging for the STT.
+        try:
+            with tempfile.NamedTemporaryFile(
+                prefix=".upexnote-destination-check-", dir=destination, delete=True
+            ):
+                pass
+        except OSError as exc:
+            raise HTTPException(422, "Não é possível gravar na pasta escolhida.") from exc
+    return call("transcribe", file=str(path), engine=engine,
+                destination=destination, timeout=1800)
 
 
 def transcribe(filename: str, data: bytes, engine: str) -> dict:

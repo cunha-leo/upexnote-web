@@ -96,6 +96,10 @@ export const webApi = {
     request<Entity>(`/workspaces/${ws}/entities/${entity.id}`, { method: "DELETE",
       body: JSON.stringify({ base_revision: entity.revision, operation_id: crypto.randomUUID() }) }),
   processingCapabilities: (ws: string) => request<ProcessingCapabilities>(`/workspaces/${encodeURIComponent(ws)}/processing/capabilities`),
+  pickLocalfirstDestination: (ws:string) =>
+    request<{directory:string|null;cancelled:boolean}>(`/workspaces/${encodeURIComponent(ws)}/localfirst/pick-destination`,{
+      method:"POST"
+    }),
   updateLocalfirstSettings: (ws:string, directory:string, organize:boolean) =>
     request<{directory:string;organize:boolean}>(`/workspaces/${encodeURIComponent(ws)}/localfirst/settings`,{
       method:"POST",body:JSON.stringify({directory,organize})
@@ -104,9 +108,14 @@ export const webApi = {
     request<{name:string;ready:boolean}>(`/workspaces/${encodeURIComponent(ws)}/localfirst/credential`,{
       method:"POST",body:JSON.stringify({name,secret})
     }),
-  transcribe: (ws: string, file: File, model: string) => request<Entity>(`/workspaces/${encodeURIComponent(ws)}/processing/transcribe?model=${encodeURIComponent(model)}`, {
-    method:"POST",body:file,headers:{"X-File-Name":encodeURIComponent(file.name),"X-Consent-Cloud":"yes","X-Operation-Id":crypto.randomUUID()}
-  }),
+  transcribe: (ws: string, file: File, model: string, destination?: string) =>
+    request<Entity>(`/workspaces/${encodeURIComponent(ws)}/processing/transcribe?model=${encodeURIComponent(model)}`, {
+      method:"POST",body:file,headers:{
+        "X-File-Name":encodeURIComponent(file.name),
+        ...(destination?{"X-Local-Destination":encodeURIComponent(destination)}:{}),
+        "X-Consent-Cloud":"yes","X-Operation-Id":crypto.randomUUID()
+      }
+    }),
   transcribeUrl: (ws: string, url: string, title: string) => request<Entity>(`/workspaces/${encodeURIComponent(ws)}/processing/transcribe-url`,{
     method:'POST',body:JSON.stringify({url,title,operation_id:crypto.randomUUID(),confirm_cloud:true})
   }),
