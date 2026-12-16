@@ -53,7 +53,7 @@ export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:str
     try{
       const folder=await selectLocalFolder();
       setLocalFolder(folder);
-      setFolderNotice("Pasta escolhida para exportar o RAW desta operação. Os arquivos do Local First também usam a pasta padrão das Definições.");
+      setFolderNotice("Pasta autorizada para uma cópia RAW desta operação; o original continua no destino do Local First.");
     }catch(e){
       if(e instanceof DOMException&&e.name==="AbortError")return;
       setError(e);
@@ -142,16 +142,16 @@ export function TranscribeView({ws,accountId,onLibrary}:{ws:string;accountId:str
           onClick={()=>void transcribeUrl()}>{busy?"Transcrevendo URL…":"Transcrever URL"}</button></div>
       </div>
       <div className="field">
-        <label htmlFor="desktop-output">Guardar em (opcional — só desta vez)</label>
+        <label htmlFor="desktop-output">Exportar cópia RAW para uma pasta (opcional)</label>
         <div className="row">
           <input id="desktop-output" type="text" readOnly value={localFolder?.name??""}
             placeholder={localMode?(processing.data?.localfirst_storage?.directory??"Pasta padrão do Local First"):"Biblioteca Web / Transcrições"}
             title="A pasta selecionada é usada apenas para exportar o RAW após transcrever; nenhum caminho é enviado ao backend."/>
           <button className="secondary" type="button" disabled={!localMode||!supportsLocalFolder()}
-            onClick={()=>void chooseLocalDestination()} title={localMode?"Selecionar pasta local para exportar o RAW desta vez":"A escolha local só está disponível no modo Local First"}>Escolher...</button>
+            onClick={()=>void chooseLocalDestination()} title={localMode?"Selecionar pasta local para exportar o RAW desta vez":"A escolha local só está disponível no modo Local First"}>Escolher pasta para cópia</button>
         </div>
         <div className="engine-info">{localMode
-          ? "A pasta padrão vem das Definições do Local First. Opcionalmente, escolha uma pasta neste navegador para receber uma cópia RAW."
+          ? "O Local First salva a transcrição principal na pasta padrão das Definições. Esta escolha é apenas para exportar uma cópia RAW extra, não para enviar arquivos. Se o Edge bloquear uma pasta, crie uma subpasta comum em Documentos e selecione-a."
           : "No SaaS hospedado, o armazenamento fica na Biblioteca Web; não há acesso às pastas do seu computador."}</div>
         {folderNotice&&<div className="engine-info" role="status">{folderNotice}</div>}
       </div>
