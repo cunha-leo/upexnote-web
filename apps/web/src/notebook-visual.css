@@ -54,7 +54,7 @@
 /* UpexNote Web: editor de documento no próprio Caderno, em vez de campo Markdown. */
 .desktop-parity-shell .desktop-notebook{
   width:100%;
-  height:calc(100dvh - 193px);
+  height:calc(100dvh - 85px);
   min-height:570px;
   align-items:stretch;
 }
@@ -121,6 +121,6 @@
 }
 .desktop-parity-shell .desktop-notebook .nb-note-bottom{flex:0 0 auto}
 @media(max-width:800px){
-  .desktop-parity-shell .desktop-notebook{height:calc(100dvh - 158px);min-height:440px}
+  .desktop-parity-shell .desktop-notebook{height:calc(100dvh - 100px);min-height:440px}
   .desktop-parity-shell .desktop-notebook .desktop-word-editor{padding:16px}
 }
